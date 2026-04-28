@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../data/repositories/lyrics_repository.dart';
 import '../../../providers/effects_provider.dart';
 import '../../../providers/settings_provider.dart';
 import '../../../services/cache/youtube_cache_service.dart';
@@ -29,6 +30,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final effects = ref.watch(audioEffectsProvider);
     final cacheStats = ref.watch(youtubeCacheStatsProvider);
+    final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -78,6 +80,71 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 onChanged: (v) async {
                   settingsNotifier.setPlaybackPitch(v);
                   await effects.setPitch(v);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _SettingsSection(
+            title: 'Lyrics',
+            children: [
+              SwitchListTile(
+                value: settings.lyricsEnabled,
+                onChanged: settingsNotifier.toggleLyrics,
+                title: const Text('Enable Lyrics Layer'),
+                subtitle: const Text(
+                  'Show synced or plain lyrics in the full player.',
+                ),
+              ),
+              SwitchListTile(
+                value: settings.lyricsAutoScroll,
+                onChanged:
+                    settings.lyricsEnabled
+                        ? settingsNotifier.toggleLyricsAutoScroll
+                        : null,
+                title: const Text('Auto-scroll synced lyrics'),
+                subtitle: const Text(
+                  'Follow the current line while music is playing.',
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cloud_sync_rounded),
+                title: const Text('Provider'),
+                subtitle: Text(settings.lyricsProviderPreference.toUpperCase()),
+              ),
+              lyricsCacheStats.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Checking lyrics cache...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.error_outline_rounded),
+                      title: const Text('Lyrics cache unavailable'),
+                      subtitle: Text('$error'),
+                    ),
+                data:
+                    (stats) => ListTile(
+                      leading: const Icon(Icons.lyrics_rounded),
+                      title: Text('${stats.count} cached lyrics entries'),
+                      subtitle: Text(
+                        '${_formatBytes(stats.bytes)} stored locally',
+                      ),
+                    ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_rounded),
+                title: const Text('Clear lyrics cache'),
+                subtitle: const Text(
+                  'Remove cached lyrics and fetch fresh results next time.',
+                ),
+                onTap: () async {
+                  final repository = await ref.read(
+                    lyricsRepositoryProvider.future,
+                  );
+                  await repository.clearCache();
+                  ref.invalidate(lyricsCacheStatsProvider);
                 },
               ),
             ],

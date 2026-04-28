@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,23 +15,43 @@ class SplashPage extends ConsumerStatefulWidget {
 class _SplashPageState extends ConsumerState<SplashPage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final Animation<double> _logoScale;
+  late final Animation<double> _logoOpacity;
+  late final Animation<Offset> _textOffset;
+  late final Animation<double> _progress;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat();
+      duration: const Duration(milliseconds: 1350),
+    );
+    _logoScale = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.72, curve: Curves.easeOutCubic),
+    ).drive(Tween<double>(begin: 0.92, end: 1));
+    _logoOpacity = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.45, curve: Curves.easeOut),
+    );
+    _textOffset = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.28, 0.86, curve: Curves.easeOutCubic),
+    ).drive(Tween<Offset>(begin: const Offset(0, 0.18), end: Offset.zero));
+    _progress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.34, 1.0, curve: Curves.easeInOutCubic),
+    );
+
+    _controller.forward();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(songSyncProvider.notifier).syncDeviceLibrary();
     });
 
-    Future<void>.delayed(const Duration(milliseconds: 2300), () {
-      if (mounted) {
-        context.go('/home');
-      }
+    Future<void>.delayed(const Duration(milliseconds: 1650), () {
+      if (mounted) context.go('/home');
     });
   }
 
@@ -49,75 +67,91 @@ class _SplashPageState extends ConsumerState<SplashPage>
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppColors.surface, AppColors.deepWater],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [AppColors.deepWater, AppColors.surface],
           ),
         ),
         child: Center(
           child: AnimatedBuilder(
             animation: _controller,
             builder: (context, _) {
-              final t = _controller.value;
-              final bob = math.sin(t * math.pi * 2) * 10;
-              final turn = math.sin(t * math.pi * 2) * 0.015;
-
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: 270,
-                    height: 270,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        CustomPaint(
-                          size: const Size(270, 270),
-                          painter: _TentacleWavePainter(progress: t),
-                        ),
-                        Transform.translate(
-                          offset: Offset(0, bob),
-                          child: Transform.rotate(
-                            angle: turn,
-                            child: Container(
-                              width: 190,
-                              height: 190,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(44),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppColors.raspberry.withValues(
-                                      alpha: 0.22,
-                                    ),
-                                    blurRadius: 28,
-                                    spreadRadius: 4,
-                                  ),
-                                ],
+                  FadeTransition(
+                    opacity: _logoOpacity,
+                    child: ScaleTransition(
+                      scale: _logoScale,
+                      child: Container(
+                        width: 156,
+                        height: 156,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(36),
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppColors.raspberry.withValues(
+                                alpha: 0.22,
                               ),
-                              clipBehavior: Clip.antiAlias,
-                              child: Image.asset(
-                                'assets/images/octune_icon.png',
-                                fit: BoxFit.cover,
+                              blurRadius: 34,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Image.asset(
+                          'assets/images/octune_icon.png',
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  FadeTransition(
+                    opacity: _logoOpacity,
+                    child: SlideTransition(
+                      position: _textOffset,
+                      child: Column(
+                        children: [
+                          Text(
+                            'Octune',
+                            style: Theme.of(
+                              context,
+                            ).textTheme.displaySmall?.copyWith(
+                              color: AppColors.brightLight,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Getting your music ready',
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodyMedium?.copyWith(
+                              color: AppColors.brightLight.withValues(
+                                alpha: 0.76,
                               ),
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  SizedBox(
+                    width: 148,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: _progress.value,
+                        minHeight: 3,
+                        backgroundColor: AppColors.brightLight.withValues(
+                          alpha: 0.14,
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Octune',
-                    style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                      color: AppColors.brightLight,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Deep-water rhythm loading...',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppColors.brightLight.withValues(alpha: 0.82),
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          AppColors.raspberry,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -127,56 +161,5 @@ class _SplashPageState extends ConsumerState<SplashPage>
         ),
       ),
     );
-  }
-}
-
-class _TentacleWavePainter extends CustomPainter {
-  _TentacleWavePainter({required this.progress});
-
-  final double progress;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint =
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 8
-          ..strokeCap = StrokeCap.round
-          ..color = AppColors.raspberry.withValues(alpha: 0.58);
-
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = 78.0;
-
-    for (var i = 0; i < 6; i++) {
-      final angle = (i / 6) * math.pi * 2 + (progress * math.pi * 2 * 0.45);
-      final start = Offset(
-        center.dx + math.cos(angle) * radius,
-        center.dy + math.sin(angle) * radius,
-      );
-
-      final c1 = Offset(
-        start.dx + math.cos(angle + 0.8) * 30,
-        start.dy + math.sin(angle + 0.8) * 30,
-      );
-      final c2 = Offset(
-        start.dx + math.cos(angle - 0.8) * 45,
-        start.dy + math.sin(angle - 0.8) * 45,
-      );
-      final end = Offset(
-        start.dx + math.cos(angle) * 58,
-        start.dy + math.sin(angle) * 58,
-      );
-
-      final path =
-          Path()
-            ..moveTo(start.dx, start.dy)
-            ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
-      canvas.drawPath(path, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _TentacleWavePainter oldDelegate) {
-    return oldDelegate.progress != progress;
   }
 }

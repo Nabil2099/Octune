@@ -82,6 +82,29 @@ class ApiClient {
     );
   }
 
+  Future<Map<String, dynamic>> fetchLyrics({
+    required String id,
+    required String title,
+    required String artist,
+    String? album,
+    int? durationSeconds,
+  }) async {
+    final data = await get(
+      '/lyrics',
+      queryParameters: {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        if (album != null && album.trim().isNotEmpty) 'album': album,
+        if (durationSeconds != null && durationSeconds > 0)
+          'duration': durationSeconds,
+      },
+    );
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return data.cast<String, dynamic>();
+    throw const FormatException('Invalid lyrics response');
+  }
+
   String backendUrl(String path, {Map<String, String>? queryParameters}) {
     final uri = Uri.parse(_urlFor(_baseUrls.first, path));
     if (queryParameters == null || queryParameters.isEmpty) {

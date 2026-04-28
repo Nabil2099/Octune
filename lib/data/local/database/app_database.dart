@@ -17,6 +17,7 @@ class AppDatabase {
   static final mixtapeFeedbackStore = stringMapStoreFactory.store(
     'mixtape_feedback',
   );
+  static final lyricsStore = stringMapStoreFactory.store('lyrics');
 
   static Future<Database> getInstance() async {
     if (_instance != null) return _instance!;

@@ -9,6 +9,9 @@ class AppSettingsState {
     this.playbackPitch = 1.0,
     this.virtualEqGain = 0.0,
     this.equalizerEnabled = true,
+    this.lyricsEnabled = true,
+    this.lyricsAutoScroll = true,
+    this.lyricsProviderPreference = 'lrclib',
   });
 
   final bool useDynamicColors;
@@ -16,6 +19,9 @@ class AppSettingsState {
   final double playbackPitch;
   final double virtualEqGain;
   final bool equalizerEnabled;
+  final bool lyricsEnabled;
+  final bool lyricsAutoScroll;
+  final String lyricsProviderPreference;
 
   AppSettingsState copyWith({
     bool? useDynamicColors,
@@ -23,6 +29,9 @@ class AppSettingsState {
     double? playbackPitch,
     double? virtualEqGain,
     bool? equalizerEnabled,
+    bool? lyricsEnabled,
+    bool? lyricsAutoScroll,
+    String? lyricsProviderPreference,
   }) {
     return AppSettingsState(
       useDynamicColors: useDynamicColors ?? this.useDynamicColors,
@@ -30,6 +39,10 @@ class AppSettingsState {
       playbackPitch: playbackPitch ?? this.playbackPitch,
       virtualEqGain: virtualEqGain ?? this.virtualEqGain,
       equalizerEnabled: equalizerEnabled ?? this.equalizerEnabled,
+      lyricsEnabled: lyricsEnabled ?? this.lyricsEnabled,
+      lyricsAutoScroll: lyricsAutoScroll ?? this.lyricsAutoScroll,
+      lyricsProviderPreference:
+          lyricsProviderPreference ?? this.lyricsProviderPreference,
     );
   }
 }
@@ -57,6 +70,18 @@ class AppSettings extends _$AppSettings {
 
   void toggleEqualizer(bool value) {
     state = state.copyWith(equalizerEnabled: value);
+  }
+
+  void toggleLyrics(bool value) {
+    state = state.copyWith(lyricsEnabled: value);
+  }
+
+  void toggleLyricsAutoScroll(bool value) {
+    state = state.copyWith(lyricsAutoScroll: value);
+  }
+
+  void setLyricsProviderPreference(String value) {
+    state = state.copyWith(lyricsProviderPreference: value);
   }
 
   void resetPlaybackEffects() {

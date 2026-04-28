@@ -61,6 +61,22 @@ class StreamResponse(BaseModel):
     url: str
 
 
+# ── Lyrics ────────────────────────────────────────────────────────────
+
+class LyricLine(BaseModel):
+    start_ms: int
+    end_ms: int | None = None
+    text: str
+
+
+class LyricsResponse(BaseModel):
+    status: str
+    plain_text: str | None = None
+    synced_lines: list[LyricLine] = []
+    provider: str | None = None
+    language: str | None = None
+
+
 # ── Recommendations ──────────────────────────────────────────────────
 
 class RecommendationSong(BaseModel):

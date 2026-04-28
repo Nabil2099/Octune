@@ -1,8 +1,13 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:octune/data/local/database/history_entity.dart';
 import 'package:octune/data/local/database/song_entity.dart';
+import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/song.dart';
+import 'package:octune/presentation/player/lyrics_view.dart';
 import 'package:octune/providers/search_provider.dart';
+import 'package:octune/providers/settings_provider.dart';
 
 void main() {
   test('SongEntity defaults uncached YouTube metadata safely', () {
@@ -35,5 +40,79 @@ void main() {
       searchProvider(SearchScope.main),
       isNot(searchProvider(SearchScope.playlistAdd)),
     );
+  });
+
+  test('Synced lyric line index follows playback position', () {
+    const lines = [
+      SyncedLyricLine(startMs: 1000, endMs: 2500, text: 'First'),
+      SyncedLyricLine(startMs: 2500, endMs: 5000, text: 'Second'),
+      SyncedLyricLine(startMs: 5000, text: 'Third'),
+    ];
+
+    expect(lyricLineIndexForPosition(lines, Duration.zero), -1);
+    expect(
+      lyricLineIndexForPosition(lines, const Duration(milliseconds: 1000)),
+      0,
+    );
+    expect(
+      lyricLineIndexForPosition(lines, const Duration(milliseconds: 3000)),
+      1,
+    );
+    expect(
+      lyricLineIndexForPosition(lines, const Duration(milliseconds: 9000)),
+      2,
+    );
+  });
+
+  test('LyricsEntry stale cache logic respects expiry', () {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fresh = LyricsEntry(
+      songId: 'song',
+      source: LyricsSource.youtube,
+      status: LyricsStatus.plain,
+      lyricsText: 'words',
+      fetchedAt: now,
+      expiresAt: now + 10000,
+    );
+    final stale = LyricsEntry(
+      songId: 'song',
+      source: LyricsSource.youtube,
+      status: LyricsStatus.notFound,
+      fetchedAt: now - 20000,
+      expiresAt: now - 10000,
+    );
+
+    expect(fresh.isStale, isFalse);
+    expect(stale.isStale, isTrue);
+    expect(fresh.hasLyrics, isTrue);
+    expect(stale.hasLyrics, isFalse);
+  });
+
+  testWidgets('LyricsView shows disabled state without fetching lyrics', (
+    tester,
+  ) async {
+    const song = Song(
+      id: 'yt',
+      title: 'Song',
+      artist: 'Artist',
+      album: 'Album',
+      duration: Duration(minutes: 3),
+      source: SongSource.youtube,
+      youtubeId: 'yt',
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWithValue(
+            const AppSettingsState(lyricsEnabled: false),
+          ),
+        ],
+        child: const MaterialApp(home: Scaffold(body: LyricsView(song: song))),
+      ),
+    );
+
+    expect(find.text('Lyrics Layer is off'), findsOneWidget);
+    expect(find.text('Enable Lyrics'), findsOneWidget);
   });
 }

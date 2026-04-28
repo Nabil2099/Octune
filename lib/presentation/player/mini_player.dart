@@ -30,8 +30,8 @@ class MiniPlayer extends ConsumerWidget {
         );
       },
       child: Container(
-        height: 78,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        height: 64,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           color: AppColors.surfaceHigh,
           border: Border(
@@ -44,17 +44,17 @@ class MiniPlayer extends ConsumerWidget {
           children: [
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
                   children: [
                     SongArtwork(
                       imageUrl: song.thumbnailUrl,
                       isYoutube: song.isYoutube,
-                      size: 44,
+                      size: 40,
                       fallbackColor: AppColors.deepWater,
-                      iconSize: 22,
+                      iconSize: 20,
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -87,6 +87,12 @@ class MiniPlayer extends ConsumerWidget {
                               : notifier.replayCurrent,
                       icon: const Icon(Icons.replay_rounded),
                       tooltip: 'Replay',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 40,
+                        height: 40,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
                     IconButton.filled(
                       onPressed:
@@ -107,6 +113,12 @@ class MiniPlayer extends ConsumerWidget {
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
                               ),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 40,
+                        height: 40,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
                   ],
                 ),

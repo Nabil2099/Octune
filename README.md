@@ -2,7 +2,7 @@
 
 Octune is a deep-water themed music player built with Flutter. It combines a local device music library with YouTube Music search and streaming through a small FastAPI backend.
 
-The app includes a dark visual style, mini and full-screen player controls, queue management, favorites, playlists, sleep timer options, playback speed and pitch controls, equalizer support, dynamic Now Playing colors from album artwork, and a local library organized by songs, albums, artists, favorites, and playlists.
+The app includes a dark visual style, mini and full-screen player controls, synced/plain lyrics, queue management, favorites, playlists, sleep timer options, playback speed and pitch controls, equalizer support, dynamic Now Playing colors from album artwork, and a local library organized by songs, albums, artists, favorites, and playlists.
 
 ## Tech Stack
 
@@ -14,7 +14,7 @@ The app includes a dark visual style, mini and full-screen player controls, queu
 - FastEmbed with `sentence-transformers/all-MiniLM-L6-v2` for backend ML recommendations
 - on_audio_query for reading local audio files
 - FastAPI backend for YouTube Music search, metadata, and stream URL extraction
-- ytmusicapi and yt-dlp for YouTube Music integration
+- ytmusicapi, yt-dlp, and LRCLIB for YouTube Music integration and lyrics lookup
 
 ## Project Structure
 
@@ -121,6 +121,30 @@ If the phone is not connected through ADB, pass your computer's LAN address at r
 flutter run --dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000
 ```
 
+## Lyrics Layer
+
+Octune fetches lyrics through the backend `GET /lyrics` endpoint. The backend uses LRCLIB as the v1 provider, so no API key or extra environment variable is required.
+
+Example backend request:
+
+```bash
+curl "http://127.0.0.1:8000/lyrics?id=dQw4w9WgXcQ&title=Song&artist=Artist&duration=210"
+```
+
+The response is normalized as:
+
+```json
+{
+  "status": "synced",
+  "plain_text": "Full lyrics text",
+  "synced_lines": [{"start_ms": 1200, "end_ms": 3400, "text": "Line"}],
+  "provider": "lrclib",
+  "language": null
+}
+```
+
+Flutter caches lyrics in Sembast for offline repeat access. Found lyrics expire after 30 days, while not-found results expire after 7 days to avoid repeatedly hammering the provider. Local tracks are matched by metadata only; Octune does not fingerprint audio.
+
 ## Useful Commands
 
 Analyze the project:
@@ -161,6 +185,7 @@ flutter build apk
 - Search local music and YouTube Music from one search screen
 - Play local tracks and streamed YouTube Music tracks
 - Mini player and full player sheet
+- Synced and plain lyrics panel in the full player
 - Queue panel, playback controls, and media notification support
 - Sleep timer choices
 - Playback speed and pitch controls

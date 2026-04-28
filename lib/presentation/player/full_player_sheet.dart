@@ -9,6 +9,7 @@ import '../../providers/now_playing_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/song_provider.dart';
 import 'album_art_widget.dart';
+import 'lyrics_view.dart';
 import 'player_controls.dart';
 import 'queue_panel.dart';
 
@@ -99,11 +100,102 @@ class FullPlayerSheet extends ConsumerWidget {
       );
     }
 
+    final playerTab = SingleChildScrollView(
+      child: Column(
+        children: [
+          AlbumArtWidget(
+            title: song.title,
+            imageUrl: song.thumbnailUrl,
+            isYoutube: song.isYoutube,
+          ),
+          const SizedBox(height: 22),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      song.title,
+                      style: Theme.of(context).textTheme.titleLarge,
+                      textAlign: TextAlign.center,
+                    ),
+                    Text(
+                      song.artist,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                children: [
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final sleepTimer = ref.watch(sleepTimerProvider);
+                      return IconButton(
+                        icon: Icon(
+                          sleepTimer.isActive
+                              ? Icons.timer
+                              : Icons.timer_outlined,
+                        ),
+                        color:
+                            sleepTimer.isActive
+                                ? Theme.of(context).colorScheme.primary
+                                : null,
+                        onPressed: () => _showSleepTimerDialog(context, ref),
+                      );
+                    },
+                  ),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final isFavorite = ref
+                          .watch(favoriteSongsProvider)
+                          .maybeWhen(
+                            data: (favs) => favs.any((s) => s.id == song.id),
+                            orElse: () => false,
+                          );
+                      return IconButton(
+                        icon: Icon(
+                          isFavorite ? Icons.favorite : Icons.favorite_border,
+                        ),
+                        color:
+                            isFavorite
+                                ? Theme.of(context).colorScheme.primary
+                                : null,
+                        onPressed: () async {
+                          if (!isFavorite &&
+                              nowPlaying.origin == PlaybackOrigin.mixtape &&
+                              song.isYoutube) {
+                            await ref
+                                .read(mixtapeFeedbackRepositoryProvider)
+                                .markLiked(song);
+                          }
+                          ref
+                              .read(songSyncProvider.notifier)
+                              .toggleFavorite(song);
+                        },
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const PlayerControls(),
+          const QueuePanel(),
+        ],
+      ),
+    );
+
     final content = SafeArea(
       top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-        child: SingleChildScrollView(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.9,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
           child: Column(
             children: [
               Container(
@@ -117,100 +209,25 @@ class FullPlayerSheet extends ConsumerWidget {
                   ).colorScheme.onSurface.withValues(alpha: 0.3),
                 ),
               ),
-              AlbumArtWidget(
-                title: song.title,
-                imageUrl: song.thumbnailUrl,
-                isYoutube: song.isYoutube,
+              TabBar(
+                tabs: const [Tab(text: 'Player'), Tab(text: 'Lyrics')],
+                dividerColor: Colors.transparent,
               ),
-              const SizedBox(height: 22),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Text(
-                          song.title,
-                          style: Theme.of(context).textTheme.titleLarge,
-                          textAlign: TextAlign.center,
-                        ),
-                        Text(
-                          song.artist,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Consumer(
-                        builder: (context, ref, _) {
-                          final sleepTimer = ref.watch(sleepTimerProvider);
-                          return IconButton(
-                            icon: Icon(
-                              sleepTimer.isActive
-                                  ? Icons.timer
-                                  : Icons.timer_outlined,
-                            ),
-                            color:
-                                sleepTimer.isActive
-                                    ? Theme.of(context).colorScheme.primary
-                                    : null,
-                            onPressed:
-                                () => _showSleepTimerDialog(context, ref),
-                          );
-                        },
-                      ),
-                      Consumer(
-                        builder: (context, ref, _) {
-                          final isFavorite = ref
-                              .watch(favoriteSongsProvider)
-                              .maybeWhen(
-                                data:
-                                    (favs) => favs.any((s) => s.id == song.id),
-                                orElse: () => false,
-                              );
-                          return IconButton(
-                            icon: Icon(
-                              isFavorite
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                            ),
-                            color:
-                                isFavorite
-                                    ? Theme.of(context).colorScheme.primary
-                                    : null,
-                            onPressed: () async {
-                              if (!isFavorite &&
-                                  nowPlaying.origin == PlaybackOrigin.mixtape &&
-                                  song.isYoutube) {
-                                await ref
-                                    .read(mixtapeFeedbackRepositoryProvider)
-                                    .markLiked(song);
-                              }
-                              ref
-                                  .read(songSyncProvider.notifier)
-                                  .toggleFavorite(song);
-                            },
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
+              const SizedBox(height: 12),
+              Expanded(
+                child: TabBarView(
+                  children: [playerTab, LyricsView(song: song)],
+                ),
               ),
-              const SizedBox(height: 14),
-              const PlayerControls(),
-              const QueuePanel(),
             ],
           ),
         ),
       ),
     );
 
-    if (!settings.useDynamicColors) return content;
+    final tabbedContent = DefaultTabController(length: 2, child: content);
+
+    if (!settings.useDynamicColors) return tabbedContent;
 
     return FutureBuilder<Color>(
       future: extractDominantColor(song, client: apiClient),
@@ -221,7 +238,7 @@ class FullPlayerSheet extends ConsumerWidget {
               color == null
                   ? buildAppTheme()
                   : buildDynamicThemeFromSeed(color),
-          child: content,
+          child: tabbedContent,
         );
       },
     );

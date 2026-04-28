@@ -19,6 +19,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from models.schemas import (
     ErrorResponse,
+    LyricsResponse,
     MixtapeRequest,
     PlaylistDetail,
     RecommendationRequest,
@@ -27,11 +28,13 @@ from models.schemas import (
     StreamResponse,
     TrackDetail,
 )
+from services.lyrics_service import get_lyrics
 from services.music_service import get_playlist, get_track, search_songs
 from services.recommendation_service import create_mixtape, recommend_music
 from services.stream_service import stream_service
 from config import (
     MIXTAPE_TIMEOUT_SECONDS,
+    LYRICS_TIMEOUT_SECONDS,
     PLAYLIST_TIMEOUT_SECONDS,
     RECOMMENDATION_TIMEOUT_SECONDS,
     SEARCH_TIMEOUT_SECONDS,
@@ -211,6 +214,40 @@ async def playlist(
     except Exception as exc:
         logger.exception("Playlist lookup failed for id=%r", id)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ── Lyrics ────────────────────────────────────────────────────────────
+
+@app.get(
+    "/lyrics",
+    response_model=LyricsResponse,
+    responses={500: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Get synced or plain lyrics for a track",
+)
+async def lyrics(
+    id: str = Query(..., min_length=1, description="Stable song ID or YouTube video ID"),
+    title: str = Query(..., min_length=1, description="Track title"),
+    artist: str = Query(..., min_length=1, description="Track artist"),
+    album: str | None = Query(None, description="Album name, if known"),
+    duration: int | None = Query(None, ge=1, description="Track duration in seconds"),
+):
+    """Looks up lyrics through LRCLIB and returns a normalized payload."""
+    try:
+        return await _run_blocking(
+            get_lyrics,
+            id,
+            title,
+            artist,
+            album,
+            duration,
+            timeout=LYRICS_TIMEOUT_SECONDS,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Lyrics lookup failed for id=%r title=%r", id, title)
+        raise HTTPException(status_code=500, detail="Lyrics lookup failed") from exc
 
 
 # ── Stream ────────────────────────────────────────────────────────────
