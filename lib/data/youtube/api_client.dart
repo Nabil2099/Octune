@@ -24,8 +24,8 @@ class ApiClient {
   static Dio _createDio() {
     final dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(seconds: 3),
-        receiveTimeout: const Duration(seconds: 60),
+        connectTimeout: const Duration(seconds: 8),
+        receiveTimeout: const Duration(seconds: 75),
         responseType: ResponseType.json,
       ),
     );

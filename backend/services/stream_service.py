@@ -32,6 +32,8 @@ class StreamService:
     def __init__(self, ttl: int = STREAM_CACHE_TTL) -> None:
         self._ttl = ttl
         self._cache: dict[str, _CacheEntry] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._max_cache_entries = 256
 
     # ── public ────────────────────────────────────────────────────────
 
@@ -42,18 +44,28 @@ class StreamService:
             logger.debug("Cache HIT for %s", video_id)
             return cached.url
 
-        logger.debug("Cache MISS for %s – extracting…", video_id)
-        url = await self._extract(video_id)
+        lock = self._locks.setdefault(video_id, asyncio.Lock())
+        async with lock:
+            cached = self._cache.get(video_id)
+            if cached and cached.expires_at > time.monotonic():
+                logger.debug("Cache HIT for %s after wait", video_id)
+                return cached.url
 
-        self._cache[video_id] = _CacheEntry(
-            url=url,
-            expires_at=time.monotonic() + self._ttl,
-        )
+            logger.debug("Cache MISS for %s – extracting…", video_id)
+            try:
+                url = await asyncio.wait_for(self._extract(video_id), timeout=24)
+            except TimeoutError as exc:
+                raise RuntimeError(f"Timed out resolving stream URL for {video_id}") from exc
 
-        # Lazy prune expired entries (keep dict small)
-        self._prune()
+            self._cache[video_id] = _CacheEntry(
+                url=url,
+                expires_at=time.monotonic() + self._ttl,
+            )
 
-        return url
+            # Lazy prune expired entries (keep dict small)
+            self._prune()
+
+            return url
 
     async def open_stream(
         self,
@@ -61,7 +73,6 @@ class StreamService:
         range_header: str | None = None,
     ) -> tuple[httpx.Response, AsyncIterator[bytes]]:
         """Open the resolved stream URL, preserving browser range requests."""
-        stream_url = await self.get_stream_url(video_id)
         headers = {
             "User-Agent": YTDL_OPTIONS.get(
                 "user_agent",
@@ -71,10 +82,11 @@ class StreamService:
         if range_header:
             headers["Range"] = range_header
 
-        client = httpx.AsyncClient(timeout=None, follow_redirects=True)
-        request = client.build_request("GET", stream_url, headers=headers)
-        response = await client.send(request, stream=True)
-        response.extensions["octune_client"] = client
+        response = await self._open_upstream(video_id, headers)
+        if response.status_code in {403, 404, 410}:
+            await self.close_open_stream(response)
+            self._cache.pop(video_id, None)
+            response = await self._open_upstream(video_id, headers)
 
         async def body() -> AsyncIterator[bytes]:
             try:
@@ -98,6 +110,23 @@ class StreamService:
         """Run yt-dlp in a threadpool so we never block the event loop."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._extract_sync, video_id)
+
+    async def _open_upstream(
+        self,
+        video_id: str,
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        stream_url = await self.get_stream_url(video_id)
+        timeout = httpx.Timeout(connect=8.0, read=20.0, write=8.0, pool=8.0)
+        client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+        try:
+            request = client.build_request("GET", stream_url, headers=headers)
+            response = await client.send(request, stream=True)
+        except Exception:
+            await client.aclose()
+            raise
+        response.extensions["octune_client"] = client
+        return response
 
     @staticmethod
     def _extract_sync(video_id: str) -> str:
@@ -137,6 +166,13 @@ class StreamService:
         expired = [k for k, v in self._cache.items() if v.expires_at <= now]
         for k in expired:
             del self._cache[k]
+        if len(self._cache) > self._max_cache_entries:
+            oldest = sorted(self._cache.items(), key=lambda item: item[1].expires_at)
+            for key, _ in oldest[: len(self._cache) - self._max_cache_entries]:
+                self._cache.pop(key, None)
+        for key in list(self._locks):
+            if key not in self._cache and not self._locks[key].locked():
+                self._locks.pop(key, None)
 
 
 # Module-level singleton so all requests share the same cache.

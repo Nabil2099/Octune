@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/effects_provider.dart';
 import '../../../providers/settings_provider.dart';
+import '../../../services/cache/youtube_cache_service.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -27,6 +28,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final effects = ref.watch(audioEffectsProvider);
+    final cacheStats = ref.watch(youtubeCacheStatsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -141,6 +143,74 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
           const SizedBox(height: 10),
+          _SettingsSection(
+            title: 'Offline YouTube Cache',
+            children: [
+              cacheStats.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Checking cache...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.error_outline_rounded),
+                      title: const Text('Cache unavailable'),
+                      subtitle: Text('$error'),
+                    ),
+                data:
+                    (stats) => ListTile(
+                      leading: const Icon(Icons.offline_pin_rounded),
+                      title: Text(
+                        '${_formatBytes(stats.bytes)} cached • ${stats.count} tracks',
+                      ),
+                      subtitle: Text(
+                        'Limit: ${_formatBytes(stats.maxBytes)}. Cached tracks play without contacting the backend.',
+                      ),
+                    ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.storage_rounded),
+                title: const Text('Cache limit'),
+                subtitle: const Text('Use the default 1 GB offline cache cap.'),
+                trailing: FilledButton.tonal(
+                  onPressed: () async {
+                    final service = await ref.read(
+                      youtubeCacheServiceProvider.future,
+                    );
+                    await service.setCacheLimitBytes(
+                      defaultYoutubeCacheLimitBytes,
+                    );
+                  },
+                  child: const Text('1 GB'),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.cleaning_services_rounded),
+                title: const Text('Clean up cache'),
+                subtitle: const Text(
+                  'Remove oldest cached tracks over the limit.',
+                ),
+                onTap: () async {
+                  final service = await ref.read(
+                    youtubeCacheServiceProvider.future,
+                  );
+                  await service.cleanupLru();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_forever_rounded),
+                title: const Text('Purge all cached YouTube tracks'),
+                onTap: () async {
+                  final service = await ref.read(
+                    youtubeCacheServiceProvider.future,
+                  );
+                  await service.purgeAll();
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           const _SettingsSection(
             title: 'Library',
             children: [
@@ -173,6 +243,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ],
       ),
     );
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
   }
 }
 

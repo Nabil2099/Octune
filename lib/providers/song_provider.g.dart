@@ -85,6 +85,154 @@ final class FavoriteSongsProvider
 
 String _$favoriteSongsHash() => r'52829ef5ca7db9ae4e2b2726d3e039e8a01de53b';
 
+@ProviderFor(songsByAlbum)
+final songsByAlbumProvider = SongsByAlbumFamily._();
+
+final class SongsByAlbumProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<Song>>,
+          List<Song>,
+          FutureOr<List<Song>>
+        >
+    with $FutureModifier<List<Song>>, $FutureProvider<List<Song>> {
+  SongsByAlbumProvider._({
+    required SongsByAlbumFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'songsByAlbumProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$songsByAlbumHash();
+
+  @override
+  String toString() {
+    return r'songsByAlbumProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<Song>> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<Song>> create(Ref ref) {
+    final argument = this.argument as String;
+    return songsByAlbum(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SongsByAlbumProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$songsByAlbumHash() => r'433934a79077f3cf4b00c170ce7bdbe666236abb';
+
+final class SongsByAlbumFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<List<Song>>, String> {
+  SongsByAlbumFamily._()
+    : super(
+        retry: null,
+        name: r'songsByAlbumProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  SongsByAlbumProvider call(String album) =>
+      SongsByAlbumProvider._(argument: album, from: this);
+
+  @override
+  String toString() => r'songsByAlbumProvider';
+}
+
+@ProviderFor(songsByArtist)
+final songsByArtistProvider = SongsByArtistFamily._();
+
+final class SongsByArtistProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<Song>>,
+          List<Song>,
+          FutureOr<List<Song>>
+        >
+    with $FutureModifier<List<Song>>, $FutureProvider<List<Song>> {
+  SongsByArtistProvider._({
+    required SongsByArtistFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'songsByArtistProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$songsByArtistHash();
+
+  @override
+  String toString() {
+    return r'songsByArtistProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<List<Song>> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<Song>> create(Ref ref) {
+    final argument = this.argument as String;
+    return songsByArtist(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SongsByArtistProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$songsByArtistHash() => r'0ad506ba0534f900d17e1f4d403a39e3e513592f';
+
+final class SongsByArtistFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<List<Song>>, String> {
+  SongsByArtistFamily._()
+    : super(
+        retry: null,
+        name: r'songsByArtistProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  SongsByArtistProvider call(String artist) =>
+      SongsByArtistProvider._(argument: artist, from: this);
+
+  @override
+  String toString() => r'songsByArtistProvider';
+}
+
 @ProviderFor(SongSyncNotifier)
 final songSyncProvider = SongSyncNotifierProvider._();
 

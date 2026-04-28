@@ -14,6 +14,9 @@ class SongEntity {
     this.isFavorite = false,
     this.youtubeId,
     this.thumbnailUrl,
+    this.cachedAudioPath,
+    this.cacheStatus = SongCacheStatus.none,
+    this.lastVerifiedAt,
   });
 
   final int id;
@@ -28,6 +31,9 @@ class SongEntity {
   bool isFavorite;
   String? youtubeId;
   String? thumbnailUrl;
+  String? cachedAudioPath;
+  SongCacheStatus cacheStatus;
+  int? lastVerifiedAt;
 
   bool get isYoutube => youtubeId != null && youtubeId!.isNotEmpty;
 
@@ -44,6 +50,9 @@ class SongEntity {
       'isFavorite': isFavorite,
       'youtubeId': youtubeId,
       'thumbnailUrl': thumbnailUrl,
+      'cachedAudioPath': cachedAudioPath,
+      'cacheStatus': cacheStatus.name,
+      'lastVerifiedAt': lastVerifiedAt,
     };
   }
 
@@ -61,6 +70,12 @@ class SongEntity {
       isFavorite: map['isFavorite'] as bool? ?? false,
       youtubeId: map['youtubeId'] as String?,
       thumbnailUrl: map['thumbnailUrl'] as String?,
+      cachedAudioPath: map['cachedAudioPath'] as String?,
+      cacheStatus: SongCacheStatus.values.firstWhere(
+        (status) => status.name == map['cacheStatus'],
+        orElse: () => SongCacheStatus.none,
+      ),
+      lastVerifiedAt: map['lastVerifiedAt'] as int?,
     );
   }
 }
@@ -80,6 +95,9 @@ extension SongEntityMapper on SongEntity {
       artworkPath: artworkPath,
       isFavorite: isFavorite,
       playCount: playCount,
+      cachedAudioPath: cachedAudioPath,
+      cacheStatus: cacheStatus,
+      lastVerifiedAt: lastVerifiedAt,
     );
   }
 }

@@ -8,6 +8,25 @@ import '../models/song.dart';
 
 part 'history_repository.g.dart';
 
+class ContinueListeningItem {
+  const ContinueListeningItem({
+    required this.song,
+    required this.position,
+    required this.total,
+    required this.lastPlayedAt,
+  });
+
+  final Song song;
+  final Duration position;
+  final Duration total;
+  final DateTime lastPlayedAt;
+
+  double get progress {
+    if (total.inMilliseconds <= 0) return 0;
+    return (position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+  }
+}
+
 class HistoryRepository {
   const HistoryRepository();
 
@@ -61,6 +80,47 @@ class HistoryRepository {
         });
   }
 
+  Stream<List<ContinueListeningItem>> watchContinueListening({
+    int limit = 10,
+  }) async* {
+    final db = await AppDatabase.getInstance();
+    yield* AppDatabase.historyStore
+        .query(finder: Finder(sortOrders: [SortOrder('lastPlayedAt', false)]))
+        .onSnapshots(db)
+        .asyncMap((records) async {
+          final results = <ContinueListeningItem>[];
+          final seenIds = <String>{};
+
+          for (final record in records) {
+            if (results.length >= limit) break;
+            final entry = HistoryEntity.fromMap(record.key, record.value);
+            final positionMs = entry.lastPositionMs ?? 0;
+            final durationMs = entry.duration ?? 0;
+            if (positionMs < 30000 || durationMs <= 0) continue;
+            if (positionMs / durationMs >= 0.9) continue;
+
+            final song = await _songFromHistory(db, entry);
+            if (song == null) continue;
+            final key = song.youtubeId ?? song.id;
+            if (seenIds.contains(key)) continue;
+            seenIds.add(key);
+
+            results.add(
+              ContinueListeningItem(
+                song: song,
+                position: Duration(milliseconds: positionMs),
+                total: Duration(milliseconds: durationMs),
+                lastPlayedAt: DateTime.fromMillisecondsSinceEpoch(
+                  entry.lastPlayedAt ?? entry.playedAt,
+                ),
+              ),
+            );
+          }
+
+          return results;
+        });
+  }
+
   Future<void> recordPlay(Song song) async {
     final db = await AppDatabase.getInstance();
     await db.transaction((txn) async {
@@ -71,7 +131,7 @@ class HistoryRepository {
 
       if (song.isYoutube) {
         item
-          ..youtubeId = song.youtubeId
+          ..youtubeId = song.youtubeId ?? song.id
           ..title = song.title
           ..artist = song.artist
           ..thumbnailUrl = song.thumbnailUrl
@@ -92,9 +152,111 @@ class HistoryRepository {
       await AppDatabase.historyStore.add(txn, item.toMap());
     });
   }
+
+  Future<void> savePosition(
+    Song song,
+    Duration position,
+    Duration total,
+  ) async {
+    if (position <= Duration.zero) return;
+
+    final db = await AppDatabase.getInstance();
+    await db.transaction((txn) async {
+      final record = await _latestRecordForSong(txn, song);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (record == null) {
+        final item = HistoryEntity(id: 0, playedAt: now);
+        _populateSongFields(item, song);
+        item
+          ..duration =
+              total.inMilliseconds > 0
+                  ? total.inMilliseconds
+                  : song.duration.inMilliseconds
+          ..lastPositionMs = position.inMilliseconds
+          ..lastPlayedAt = now;
+        await AppDatabase.historyStore.add(txn, item.toMap());
+        return;
+      }
+
+      final item =
+          HistoryEntity.fromMap(record.key, record.value)
+            ..duration =
+                total.inMilliseconds > 0
+                    ? total.inMilliseconds
+                    : song.duration.inMilliseconds
+            ..lastPositionMs = position.inMilliseconds
+            ..lastPlayedAt = now;
+      await AppDatabase.historyStore.record(record.key).put(txn, item.toMap());
+    });
+  }
+
+  Future<RecordSnapshot<int, Map<String, Object?>>?> _latestRecordForSong(
+    Transaction txn,
+    Song song,
+  ) {
+    final youtubeId = song.youtubeId ?? (song.isYoutube ? song.id : null);
+    if (youtubeId != null) {
+      return AppDatabase.historyStore.findFirst(
+        txn,
+        finder: Finder(
+          filter: Filter.equals('youtubeId', youtubeId),
+          sortOrders: [SortOrder('playedAt', false)],
+        ),
+      );
+    }
+
+    final localId = int.tryParse(song.id);
+    if (localId == null) return Future.value(null);
+    return AppDatabase.historyStore.findFirst(
+      txn,
+      finder: Finder(
+        filter: Filter.equals('localSongId', localId),
+        sortOrders: [SortOrder('playedAt', false)],
+      ),
+    );
+  }
+
+  Future<Song?> _songFromHistory(Database db, HistoryEntity entry) async {
+    if (entry.youtubeId != null) {
+      return Song(
+        id: entry.youtubeId!,
+        title: entry.title ?? 'Unknown title',
+        artist: entry.artist ?? 'Unknown artist',
+        album: 'YouTube Music',
+        duration: Duration(milliseconds: entry.duration ?? 0),
+        source: SongSource.youtube,
+        youtubeId: entry.youtubeId,
+        thumbnailUrl: entry.thumbnailUrl,
+      );
+    }
+
+    final localSongId = entry.localSongId;
+    if (localSongId == null) return null;
+    final rawSong = await AppDatabase.songsStore.record(localSongId).get(db);
+    if (rawSong == null) return null;
+    return SongEntity.fromMap(localSongId, rawSong).toSong();
+  }
+
+  void _populateSongFields(HistoryEntity item, Song song) {
+    if (song.isYoutube) {
+      item
+        ..youtubeId = song.youtubeId ?? song.id
+        ..title = song.title
+        ..artist = song.artist
+        ..thumbnailUrl = song.thumbnailUrl
+        ..duration = song.duration.inMilliseconds;
+    } else {
+      item.localSongId = int.tryParse(song.id);
+    }
+  }
 }
 
 @riverpod
 HistoryRepository historyRepository(Ref ref) {
   return const HistoryRepository();
+}
+
+@riverpod
+Stream<List<ContinueListeningItem>> continueListening(Ref ref) {
+  return ref.watch(historyRepositoryProvider).watchContinueListening();
 }

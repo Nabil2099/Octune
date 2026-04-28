@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from typing import TypeVar
 from urllib.parse import urlparse
 
 import httpx
@@ -28,6 +30,13 @@ from models.schemas import (
 from services.music_service import get_playlist, get_track, search_songs
 from services.recommendation_service import create_mixtape, recommend_music
 from services.stream_service import stream_service
+from config import (
+    MIXTAPE_TIMEOUT_SECONDS,
+    PLAYLIST_TIMEOUT_SECONDS,
+    RECOMMENDATION_TIMEOUT_SECONDS,
+    SEARCH_TIMEOUT_SECONDS,
+    TRACK_TIMEOUT_SECONDS,
+)
 
 # ── Logging ───────────────────────────────────────────────────────────
 
@@ -36,6 +45,7 @@ logging.basicConfig(
     format="%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
 )
 logger = logging.getLogger("octune")
+T = TypeVar("T")
 
 ALLOWED_THUMBNAIL_HOSTS = {
     "lh3.googleusercontent.com",
@@ -62,6 +72,24 @@ app.add_middleware(
 
 
 # ── Health ────────────────────────────────────────────────────────────
+
+async def _run_blocking(
+    func: Callable[..., T],
+    *args,
+    timeout: int,
+) -> T:
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(None, func, *args),
+            timeout=timeout,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Backend upstream request timed out. Try again.",
+        ) from exc
+
 
 @app.get("/", tags=["health"])
 async def health():
@@ -121,9 +149,15 @@ async def search(
 ):
     """Uses ytmusicapi to search for songs matching the query."""
     try:
-        loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(None, search_songs, q, limit)
+        results = await _run_blocking(
+            search_songs,
+            q,
+            limit,
+            timeout=SEARCH_TIMEOUT_SECONDS,
+        )
         return SearchResponse(results=results)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Search failed for q=%r", q)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -143,9 +177,10 @@ async def track(
 ):
     """Returns full track metadata plus related / similar tracks."""
     try:
-        loop = asyncio.get_running_loop()
-        detail = await loop.run_in_executor(None, get_track, id)
+        detail = await _run_blocking(get_track, id, timeout=TRACK_TIMEOUT_SECONDS)
         return detail
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Track lookup failed for id=%r", id)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -165,9 +200,14 @@ async def playlist(
 ):
     """Returns playlist metadata and its full track listing."""
     try:
-        loop = asyncio.get_running_loop()
-        detail = await loop.run_in_executor(None, get_playlist, id)
+        detail = await _run_blocking(
+            get_playlist,
+            id,
+            timeout=PLAYLIST_TIMEOUT_SECONDS,
+        )
         return detail
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Playlist lookup failed for id=%r", id)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -269,8 +309,13 @@ async def audio(
 async def recommendations(payload: RecommendationRequest):
     """Ranks candidate songs with sentence-transformers/all-MiniLM-L6-v2."""
     try:
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, recommend_music, payload)
+        return await _run_blocking(
+            recommend_music,
+            payload,
+            timeout=RECOMMENDATION_TIMEOUT_SECONDS,
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Recommendation generation failed")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -286,8 +331,13 @@ async def recommendations(payload: RecommendationRequest):
 async def mixtape(payload: MixtapeRequest):
     """Discovers related YouTube Music tracks and ranks them against recent YouTube seeds."""
     try:
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, create_mixtape, payload)
+        return await _run_blocking(
+            create_mixtape,
+            payload,
+            timeout=MIXTAPE_TIMEOUT_SECONDS,
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Mixtape generation failed")
         raise HTTPException(status_code=500, detail=str(exc)) from exc

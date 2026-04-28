@@ -6,6 +6,7 @@ import '../../core/utils/media_url_helper.dart';
 import '../../data/models/song.dart';
 import '../../data/youtube/api_client.dart';
 import '../../data/youtube/yt_stream_repo.dart';
+import '../cache/youtube_cache_service.dart';
 import 'audio_service_handler.dart';
 
 const _ytHeaders = {
@@ -22,6 +23,7 @@ class AudioQueueManager {
   final AudioHandler _audioHandler;
   final YtStreamRepo _ytStreamRepo;
   final ApiClient _apiClient;
+  final YoutubeCacheService _cacheService;
 
   final List<AudioSource> _audioSources = [];
 
@@ -36,6 +38,7 @@ class AudioQueueManager {
     this._audioHandler,
     this._ytStreamRepo,
     this._apiClient,
+    this._cacheService,
   ) {
     if (_audioHandler is AudioServiceHandler) {
       final handler = _audioHandler;
@@ -72,6 +75,18 @@ class AudioQueueManager {
 
     _resolvingIndices.add(index);
     try {
+      final cachedPath = await _cacheService.cachedPathForVideo(videoId);
+      if (cachedPath != null) {
+        final newSource = AudioSource.uri(Uri.file(cachedPath), tag: tag);
+        if (index < _audioSources.length) {
+          await _player.removeAudioSourceAt(index);
+          _audioSources.removeAt(index);
+          await _player.insertAudioSource(index, newSource);
+          _audioSources.insert(index, newSource);
+        }
+        return true;
+      }
+
       final url = await _ytStreamRepo.resolveStreamUrl(videoId);
 
       final newSource = AudioSource.uri(
@@ -98,7 +113,11 @@ class AudioQueueManager {
     }
   }
 
-  Future<void> loadQueue(List<Song> songs, {int initialIndex = 0}) async {
+  Future<void> loadQueue(
+    List<Song> songs, {
+    int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
+  }) async {
     if (songs.isEmpty) {
       _audioSources.clear();
       _resolvedIds.clear();
@@ -128,12 +147,21 @@ class AudioQueueManager {
     // ── Pre-resolve the initial track so playback starts instantly ──
     final initialSong = songs[safeInitialIndex];
     String? initialStreamUrl;
-    if (initialSong.isYoutube && initialSong.youtubeId != null) {
+    final initialYoutubeId =
+        initialSong.isYoutube ? initialSong.youtubeId ?? initialSong.id : null;
+    if (initialYoutubeId != null) {
       try {
-        initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
-          initialSong.youtubeId!,
+        final cachedPath = await _cacheService.cachedPathForVideo(
+          initialYoutubeId,
         );
-        _resolvedIds.add(initialSong.youtubeId!);
+        if (cachedPath != null) {
+          initialStreamUrl = Uri.file(cachedPath).toString();
+        } else {
+          initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
+            initialYoutubeId,
+          );
+          _resolvedIds.add(initialYoutubeId);
+        }
       } catch (e) {
         debugPrint('Failed to resolve initial track: $e');
         rethrow; // Let caller handle – can't play without a URL
@@ -167,7 +195,7 @@ class AudioQueueManager {
     await _player.setAudioSources(
       audioSources,
       initialIndex: safeInitialIndex,
-      initialPosition: Duration.zero,
+      initialPosition: initialPosition,
     );
     await _audioHandler.updateQueue(mediaItems);
     await _player.play();
@@ -277,8 +305,11 @@ class AudioQueueManager {
       extras: {
         'source': song.source.name,
         'localPath': song.localPath,
-        'youtubeId': song.youtubeId,
+        'youtubeId':
+            song.isYoutube ? song.youtubeId ?? song.id : song.youtubeId,
         'thumbnailUrl': song.thumbnailUrl,
+        'cachedAudioPath': song.cachedAudioPath,
+        'cacheStatus': song.cacheStatus.name,
         'queueKey': queueKey,
       },
     );
@@ -301,10 +332,19 @@ class AudioQueueManager {
       );
     }
 
+    final uri =
+        streamUrl == null
+            ? _dummyUri
+            : streamUrl.startsWith('file://')
+            ? Uri.parse(streamUrl)
+            : Uri.parse(streamUrl);
     return AudioSource.uri(
-      streamUrl == null ? _dummyUri : Uri.parse(streamUrl),
+      uri,
       tag: item,
-      headers: streamUrl == null ? null : _ytHeaders,
+      headers:
+          streamUrl == null || streamUrl.startsWith('file://')
+              ? null
+              : _ytHeaders,
     );
   }
 }

@@ -10,6 +10,10 @@ class AppDatabase {
   static final songsStore = intMapStoreFactory.store('songs');
   static final playlistsStore = intMapStoreFactory.store('playlists');
   static final historyStore = intMapStoreFactory.store('history');
+  static final recentSearchesStore = stringMapStoreFactory.store(
+    'recent_searches',
+  );
+  static final settingsStore = stringMapStoreFactory.store('settings');
   static final mixtapeFeedbackStore = stringMapStoreFactory.store(
     'mixtape_feedback',
   );

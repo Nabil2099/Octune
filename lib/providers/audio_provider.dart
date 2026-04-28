@@ -5,6 +5,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../services/audio/audio_service_handler.dart';
 import '../services/audio/audio_queue_manager.dart';
+import '../services/cache/youtube_cache_service.dart';
 import '../data/youtube/api_client.dart';
 import 'youtube_provider.dart';
 
@@ -47,5 +48,6 @@ Future<AudioQueueManager> audioQueueManager(Ref ref) async {
   final handler = await ref.watch(audioHandlerProvider.future);
   final ytRepo = ref.watch(ytStreamRepoProvider);
   final apiClient = ref.watch(apiClientProvider);
-  return AudioQueueManager(player, handler, ytRepo, apiClient);
+  final cacheService = await ref.watch(youtubeCacheServiceProvider.future);
+  return AudioQueueManager(player, handler, ytRepo, apiClient, cacheService);
 }

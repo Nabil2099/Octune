@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../data/repositories/history_repository.dart';
 import '../../../data/models/song.dart';
 import '../../../providers/history_provider.dart';
 import '../../../providers/now_playing_provider.dart';
@@ -15,6 +16,7 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final songsAsync = ref.watch(localSongsProvider);
     final recentlyPlayedAsync = ref.watch(recentlyPlayedSongsProvider);
+    final continueListeningAsync = ref.watch(continueListeningSongsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Octune')),
@@ -27,7 +29,7 @@ class HomePage extends ConsumerWidget {
 
           final quickPicks = songs.take(6).toList();
           final continueListening =
-              songs.where((s) => s.duration.inSeconds > 120).take(8).toList();
+              continueListeningAsync.value ?? const <ContinueListeningItem>[];
 
           return ListView(
             padding: const EdgeInsets.only(bottom: 120),
@@ -75,15 +77,23 @@ class HomePage extends ConsumerWidget {
                 ),
               _SectionTitle(title: 'Continue Listening'),
               if (continueListening.isEmpty)
-                const _EmptySection(message: 'Long tracks will appear here.')
+                const _EmptySection(
+                  message: 'Partially played tracks will appear here.',
+                )
               else
-                ...continueListening.map((song) {
-                  return SongTile(
-                    song: song,
+                ...continueListening.map((item) {
+                  final queue =
+                      continueListening.map((entry) => entry.song).toList();
+                  return _ContinueListeningTile(
+                    item: item,
                     onTap: () {
                       ref
                           .read(nowPlayingProvider.notifier)
-                          .playSong(song, songs);
+                          .playSong(
+                            item.song,
+                            queue,
+                            initialPosition: item.position,
+                          );
                     },
                   );
                 }),
@@ -92,6 +102,42 @@ class HomePage extends ConsumerWidget {
         },
       ),
     );
+  }
+}
+
+class _ContinueListeningTile extends StatelessWidget {
+  const _ContinueListeningTile({required this.item, required this.onTap});
+
+  final ContinueListeningItem item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = item.progress;
+    return Column(
+      children: [
+        SongTile(song: item.song, onTap: onTap),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+          child: Row(
+            children: [
+              Expanded(child: LinearProgressIndicator(value: progress)),
+              const SizedBox(width: 10),
+              Text(
+                '${_format(item.position)} / ${_format(item.total)}',
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _format(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
   }
 }
 

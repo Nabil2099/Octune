@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,11 +8,13 @@ import '../../../data/models/playlist.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/mixtape_feedback_repository.dart';
 import '../../../data/repositories/playlist_repository.dart';
+import '../../../data/repositories/recent_search_repository.dart';
 import '../../../providers/audio_provider.dart';
 import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/search_provider.dart';
 import '../../../providers/song_provider.dart';
+import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/song_tile.dart';
 
 enum _SearchSongAction {
@@ -19,7 +23,11 @@ enum _SearchSongAction {
   addToPlaylist,
   playNext,
   addToQueue,
+  download,
+  removeDownload,
 }
+
+enum _SearchFilter { all, local, youtube, favorites }
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -30,6 +38,7 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
+  _SearchFilter _filter = _SearchFilter.all;
 
   @override
   void initState() {
@@ -44,12 +53,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _submitSearch() {
-    ref.read(searchProvider.notifier).search(_controller.text);
+    ref
+        .read(searchProvider(SearchScope.main).notifier)
+        .search(_controller.text);
   }
 
   void _clearSearch() {
     _controller.clear();
-    ref.read(searchProvider.notifier).search('');
+    ref.read(searchProvider(SearchScope.main).notifier).search('');
   }
 
   Future<void> _handleSongAction(_SearchSongAction action, Song song) async {
@@ -70,6 +81,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ? '"${song.title}" is already liked.'
               : 'Liked "${song.title}".',
         );
+        return;
       case _SearchSongAction.notInterested:
         if (song.isYoutube) {
           await ref.read(mixtapeFeedbackRepositoryProvider).recordSkip(song);
@@ -77,16 +89,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         } else {
           _showSnack('Not interested is used for YouTube recommendations.');
         }
+        return;
       case _SearchSongAction.addToPlaylist:
         await _addToPlaylist(song);
+        return;
       case _SearchSongAction.playNext:
         final manager = await ref.read(audioQueueManagerProvider.future);
         await manager.playNext(song);
         _showSnack('Will play "${song.title}" next.');
+        return;
       case _SearchSongAction.addToQueue:
         final manager = await ref.read(audioQueueManagerProvider.future);
         await manager.addToQueue(song);
         _showSnack('Added "${song.title}" to queue.');
+        return;
+      case _SearchSongAction.download:
+        final service = await ref.read(youtubeCacheServiceProvider.future);
+        unawaited(service.queueDownload(song));
+        _showSnack('Downloading "${song.title}" for offline playback.');
+        return;
+      case _SearchSongAction.removeDownload:
+        final service = await ref.read(youtubeCacheServiceProvider.future);
+        await service.removeCachedSong(song);
+        _showSnack('Removed offline cache for "${song.title}".');
+        return;
     }
   }
 
@@ -188,7 +214,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final searchState = ref.watch(searchProvider);
+    final searchState = ref.watch(searchProvider(SearchScope.main));
+    final favorites = ref.watch(favoriteSongsProvider).value ?? const <Song>[];
+    final recentQueries =
+        ref.watch(recentSearchQueriesProvider).value ?? const <String>[];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Search')),
@@ -200,12 +229,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                  child: _SearchField(
-                    controller: _controller,
-                    showClear: _controller.text.isNotEmpty,
-                    onSubmitted: _submitSearch,
-                    onClear: _clearSearch,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Column(
+                    children: [
+                      _SearchField(
+                        controller: _controller,
+                        showClear: _controller.text.isNotEmpty,
+                        onSubmitted: _submitSearch,
+                        onClear: _clearSearch,
+                      ),
+                      const SizedBox(height: 10),
+                      _SearchFilters(
+                        selected: _filter,
+                        onSelected:
+                            (filter) => setState(() => _filter = filter),
+                      ),
+                    ],
                   ),
                 ),
                 Expanded(
@@ -227,8 +266,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           onAction: _submitSearch,
                         ),
                     data: (results) {
-                      if (results.local.isEmpty && results.youtube.isEmpty) {
+                      final filtered = _filteredResults(results, favorites);
+                      if (filtered.local.isEmpty && filtered.youtube.isEmpty) {
                         final hasQuery = _controller.text.trim().isNotEmpty;
+                        if (!hasQuery) {
+                          return _SearchDiscovery(
+                            recentQueries: recentQueries,
+                            onQuery: (query) {
+                              _controller.text = query;
+                              _controller.selection = TextSelection.collapsed(
+                                offset: query.length,
+                              );
+                              _submitSearch();
+                            },
+                            onClearRecent: () {
+                              ref.read(recentSearchRepositoryProvider).clear();
+                            },
+                          );
+                        }
                         return _SearchStatus(
                           icon:
                               hasQuery
@@ -245,25 +300,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       return ListView(
                         padding: const EdgeInsets.fromLTRB(8, 0, 8, 132),
                         children: [
-                          if (results.local.isNotEmpty)
+                          if (filtered.local.isNotEmpty)
                             _ResultSection(
-                              title: 'Local',
-                              songs: results.local,
+                              title:
+                                  _filter == _SearchFilter.favorites
+                                      ? 'Favorites'
+                                      : 'Local',
+                              songs: filtered.local,
                               onTap: (song) {
                                 ref
                                     .read(nowPlayingProvider.notifier)
-                                    .playSong(song, results.local);
+                                    .playSong(song, filtered.local);
                               },
                               onAction: _handleSongAction,
                             ),
-                          if (results.youtube.isNotEmpty)
+                          if (filtered.youtube.isNotEmpty)
                             _ResultSection(
                               title: 'YouTube Music',
-                              songs: results.youtube,
+                              songs: filtered.youtube,
                               onTap: (song) {
                                 ref
                                     .read(nowPlayingProvider.notifier)
-                                    .playSong(song, results.youtube);
+                                    .playSong(song, filtered.youtube);
                               },
                               onAction: _handleSongAction,
                             ),
@@ -278,6 +336,33 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       ),
     );
+  }
+
+  SearchResults _filteredResults(SearchResults results, List<Song> favorites) {
+    final favoriteKeys = {
+      for (final song in favorites) song.youtubeId ?? song.id,
+      for (final song in favorites) song.id,
+    };
+    return switch (_filter) {
+      _SearchFilter.all => results,
+      _SearchFilter.local => SearchResults(
+        local: results.local.where((song) => song.isLocal).toList(),
+        youtube: const [],
+      ),
+      _SearchFilter.youtube => SearchResults(
+        local: const [],
+        youtube: results.youtube,
+      ),
+      _SearchFilter.favorites => SearchResults(
+        local:
+            results.combined
+                .where(
+                  (song) => favoriteKeys.contains(song.youtubeId ?? song.id),
+                )
+                .toList(),
+        youtube: const [],
+      ),
+    };
   }
 }
 
@@ -342,6 +427,148 @@ class _SearchField extends StatelessWidget {
   }
 }
 
+class _SearchFilters extends StatelessWidget {
+  const _SearchFilters({required this.selected, required this.onSelected});
+
+  final _SearchFilter selected;
+  final ValueChanged<_SearchFilter> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _FilterChipButton(
+            label: 'All',
+            selected: selected == _SearchFilter.all,
+            onTap: () => onSelected(_SearchFilter.all),
+          ),
+          _FilterChipButton(
+            label: 'Local',
+            selected: selected == _SearchFilter.local,
+            onTap: () => onSelected(_SearchFilter.local),
+          ),
+          _FilterChipButton(
+            label: 'YouTube',
+            selected: selected == _SearchFilter.youtube,
+            onTap: () => onSelected(_SearchFilter.youtube),
+          ),
+          _FilterChipButton(
+            label: 'Favorites',
+            selected: selected == _SearchFilter.favorites,
+            onTap: () => onSelected(_SearchFilter.favorites),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterChipButton extends StatelessWidget {
+  const _FilterChipButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => onTap(),
+      ),
+    );
+  }
+}
+
+class _SearchDiscovery extends StatelessWidget {
+  const _SearchDiscovery({
+    required this.recentQueries,
+    required this.onQuery,
+    required this.onClearRecent,
+  });
+
+  final List<String> recentQueries;
+  final ValueChanged<String> onQuery;
+  final VoidCallback onClearRecent;
+
+  @override
+  Widget build(BuildContext context) {
+    const suggestions = ['new releases', 'chill arabic', 'jazz', 'workout'];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 132),
+      children: [
+        Icon(
+          Icons.search_rounded,
+          size: 42,
+          color: AppColors.brightLight.withValues(alpha: 0.58),
+        ),
+        const SizedBox(height: 14),
+        Text('Find a track', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 6),
+        Text(
+          'Search your local library, favorites, and YouTube Music.',
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: AppColors.brightLight.withValues(alpha: 0.72),
+          ),
+        ),
+        const SizedBox(height: 22),
+        if (recentQueries.isNotEmpty) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Recent searches',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              TextButton(onPressed: onClearRecent, child: const Text('Clear')),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children:
+                recentQueries
+                    .map(
+                      (query) => ActionChip(
+                        avatar: const Icon(Icons.history_rounded, size: 18),
+                        label: Text(query),
+                        onPressed: () => onQuery(query),
+                      ),
+                    )
+                    .toList(),
+          ),
+          const SizedBox(height: 22),
+        ],
+        Text('Try searching', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children:
+              suggestions
+                  .map(
+                    (query) => ActionChip(
+                      label: Text(query),
+                      onPressed: () => onQuery(query),
+                    ),
+                  )
+                  .toList(),
+        ),
+      ],
+    );
+  }
+}
+
 class _ResultSection extends StatelessWidget {
   const _ResultSection({
     required this.title,
@@ -380,6 +607,7 @@ class _ResultSection extends StatelessWidget {
                 song: song,
                 onTap: () => onTap(song),
                 trailing: _SearchSongMenu(
+                  song: song,
                   onSelected: (action) => onAction(action, song),
                 ),
               ),
@@ -392,8 +620,9 @@ class _ResultSection extends StatelessWidget {
 }
 
 class _SearchSongMenu extends StatelessWidget {
-  const _SearchSongMenu({required this.onSelected});
+  const _SearchSongMenu({required this.song, required this.onSelected});
 
+  final Song song;
   final ValueChanged<_SearchSongAction> onSelected;
 
   @override
@@ -403,39 +632,52 @@ class _SearchSongMenu extends StatelessWidget {
       icon: const Icon(Icons.more_vert_rounded),
       onSelected: onSelected,
       itemBuilder:
-          (context) => const [
-            PopupMenuItem(
+          (context) => [
+            const PopupMenuItem(
               value: _SearchSongAction.like,
               child: _MenuRow(
                 icon: Icons.favorite_border_rounded,
                 text: 'Like',
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _SearchSongAction.notInterested,
               child: _MenuRow(
                 icon: Icons.block_rounded,
                 text: 'Not interested',
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _SearchSongAction.addToPlaylist,
               child: _MenuRow(
                 icon: Icons.playlist_add_rounded,
                 text: 'Add to playlist',
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _SearchSongAction.playNext,
               child: _MenuRow(icon: Icons.skip_next_rounded, text: 'Play next'),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: _SearchSongAction.addToQueue,
               child: _MenuRow(
                 icon: Icons.queue_music_rounded,
                 text: 'Add to queue',
               ),
             ),
+            if (song.isYoutube && song.cacheStatus == SongCacheStatus.cached)
+              const PopupMenuItem(
+                value: _SearchSongAction.removeDownload,
+                child: _MenuRow(
+                  icon: Icons.delete_sweep_rounded,
+                  text: 'Remove download',
+                ),
+              )
+            else if (song.isYoutube)
+              const PopupMenuItem(
+                value: _SearchSongAction.download,
+                child: _MenuRow(icon: Icons.download_rounded, text: 'Download'),
+              ),
           ],
     );
   }

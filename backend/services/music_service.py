@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Hashable
+from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 from ytmusicapi import YTMusic
 
@@ -16,12 +21,59 @@ from models.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
-@lru_cache(maxsize=1)
+@dataclass(slots=True)
+class _CacheEntry(Generic[T]):
+    value: T
+    expires_at: float
+
+
+class _TTLCache(Generic[T]):
+    def __init__(self, ttl: int, max_size: int) -> None:
+        self._ttl = ttl
+        self._max_size = max_size
+        self._items: OrderedDict[Hashable, _CacheEntry[T]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: Hashable) -> T | None:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is None:
+                return None
+            if entry.expires_at <= now:
+                self._items.pop(key, None)
+                return None
+            self._items.move_to_end(key)
+            return entry.value
+
+    def put(self, key: Hashable, value: T) -> None:
+        with self._lock:
+            self._items[key] = _CacheEntry(
+                value=value,
+                expires_at=time.monotonic() + self._ttl,
+            )
+            self._items.move_to_end(key)
+            while len(self._items) > self._max_size:
+                self._items.popitem(last=False)
+
+
+_thread_local = threading.local()
+_search_cache: _TTLCache[list[SearchTrack]] = _TTLCache(ttl=90, max_size=128)
+_track_cache: _TTLCache[TrackDetail] = _TTLCache(ttl=10 * 60, max_size=128)
+_related_cache: _TTLCache[list[SearchTrack]] = _TTLCache(ttl=10 * 60, max_size=256)
+_playlist_cache: _TTLCache[PlaylistDetail] = _TTLCache(ttl=10 * 60, max_size=32)
+
+
 def _get_ytmusic() -> YTMusic:
-    """Singleton YTMusic client (unauthenticated / public)."""
-    return YTMusic()
+    """Thread-local YTMusic client (unauthenticated / public)."""
+    client = getattr(_thread_local, "ytmusic", None)
+    if client is None:
+        client = YTMusic()
+        _thread_local.ytmusic = client
+    return client
 
 
 # ── Helpers ───────────────────────────────────────────────────────────
@@ -53,6 +105,12 @@ def _extract_artist(item: dict) -> str:
 
 def search_songs(query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> list[SearchTrack]:
     """Search YouTube Music for songs matching *query*."""
+    normalized = " ".join(query.strip().split()).lower()
+    cache_key = (normalized, limit)
+    cached = _search_cache.get(cache_key)
+    if cached is not None:
+        return list(cached)
+
     yt = _get_ytmusic()
     raw = yt.search(query, filter="songs", limit=limit)
 
@@ -70,11 +128,16 @@ def search_songs(query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> list[SearchTr
                 duration=item.get("duration"),  # ytmusicapi already returns "m:ss"
             )
         )
+    _search_cache.put(cache_key, tracks)
     return tracks
 
 
 def get_track(video_id: str) -> TrackDetail:
     """Fetch detailed metadata for a single track, plus related tracks."""
+    cached = _track_cache.get(video_id)
+    if cached is not None:
+        return cached
+
     yt = _get_ytmusic()
     info = yt.get_song(video_id)
 
@@ -91,23 +154,11 @@ def get_track(video_id: str) -> TrackDetail:
     # Related / watch-next tracks
     related: list[SearchTrack] = []
     try:
-        watch = yt.get_watch_playlist(video_id, limit=10)
-        for t in watch.get("tracks", [])[:10]:
-            tid = t.get("videoId")
-            if tid and tid != video_id:
-                related.append(
-                    SearchTrack(
-                        id=tid,
-                        title=t.get("title", ""),
-                        artist=_extract_artist(t),
-                        thumbnail=_best_thumbnail(t.get("thumbnail")),
-                        duration=t.get("length") or t.get("duration"),
-                    )
-                )
+        related = get_related_tracks(video_id, limit=10)
     except Exception:
         logger.warning("Could not fetch related tracks for %s", video_id)
 
-    return TrackDetail(
+    detail = TrackDetail(
         id=video_id,
         title=title,
         artist=artist,
@@ -116,10 +167,17 @@ def get_track(video_id: str) -> TrackDetail:
         thumbnail=thumbnail,
         related=related,
     )
+    _track_cache.put(video_id, detail)
+    return detail
 
 
 def get_related_tracks(video_id: str, limit: int = 25) -> list[SearchTrack]:
     """Fetch watch-next tracks for a seed without loading full song metadata."""
+    cache_key = (video_id, limit)
+    cached = _related_cache.get(cache_key)
+    if cached is not None:
+        return list(cached)
+
     yt = _get_ytmusic()
     watch = yt.get_watch_playlist(video_id, limit=limit)
 
@@ -136,11 +194,16 @@ def get_related_tracks(video_id: str, limit: int = 25) -> list[SearchTrack]:
                     duration=t.get("length") or t.get("duration"),
                 )
             )
+    _related_cache.put(cache_key, related)
     return related
 
 
 def get_playlist(playlist_id: str) -> PlaylistDetail:
     """Return playlist metadata + its track listing."""
+    cached = _playlist_cache.get(playlist_id)
+    if cached is not None:
+        return cached
+
     yt = _get_ytmusic()
     raw = yt.get_playlist(playlist_id, limit=200)
 
@@ -159,7 +222,7 @@ def get_playlist(playlist_id: str) -> PlaylistDetail:
             )
         )
 
-    return PlaylistDetail(
+    detail = PlaylistDetail(
         id=playlist_id,
         title=raw.get("title", ""),
         author=raw.get("author", {}).get("name") if isinstance(raw.get("author"), dict) else raw.get("author"),
@@ -168,3 +231,5 @@ def get_playlist(playlist_id: str) -> PlaylistDetail:
         track_count=len(tracks),
         tracks=tracks,
     )
+    _playlist_cache.put(playlist_id, detail)
+    return detail

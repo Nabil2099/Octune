@@ -1,5 +1,7 @@
 enum SongSource { local, youtube }
 
+enum SongCacheStatus { none, queued, downloading, cached, failed, missing }
+
 class Song {
   final String id; // local: file path hash | YT: videoId
   final String title;
@@ -19,6 +21,9 @@ class Song {
   final String? artworkPath; // local cached artwork
   final bool isFavorite;
   final int playCount;
+  final String? cachedAudioPath;
+  final SongCacheStatus cacheStatus;
+  final int? lastVerifiedAt;
 
   const Song({
     required this.id,
@@ -33,8 +38,12 @@ class Song {
     this.artworkPath,
     this.isFavorite = false,
     this.playCount = 0,
+    this.cachedAudioPath,
+    this.cacheStatus = SongCacheStatus.none,
+    this.lastVerifiedAt,
   });
 
   bool get isLocal => source == SongSource.local;
   bool get isYoutube => source == SongSource.youtube;
+  bool get isCached => cacheStatus == SongCacheStatus.cached;
 }

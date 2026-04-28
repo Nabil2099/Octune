@@ -78,6 +78,7 @@ enum PlaybackOrigin { normal, mixtape }
 class NowPlayingNotifier extends _$NowPlayingNotifier {
   bool _bound = false;
   String? _lastRecordedEarlyExitToken;
+  DateTime? _lastProgressSavedAt;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
 
   @override
@@ -88,6 +89,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     }
 
     ref.onDispose(() async {
+      await _saveCurrentProgress();
       for (final s in _subscriptions) {
         await s.cancel();
       }
@@ -104,6 +106,14 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     _subscriptions.add(
       player.positionStream.listen((pos) {
         state = state.copyWith(position: pos);
+        final now = DateTime.now();
+        if (state.isPlaying &&
+            (_lastProgressSavedAt == null ||
+                now.difference(_lastProgressSavedAt!) >=
+                    const Duration(seconds: 10))) {
+          _lastProgressSavedAt = now;
+          unawaited(_saveCurrentProgress());
+        }
       }),
     );
 
@@ -188,7 +198,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     Song song,
     List<Song> queueSongs, {
     PlaybackOrigin origin = PlaybackOrigin.normal,
+    Duration initialPosition = Duration.zero,
   }) async {
+    await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
     state = state.copyWith(
       isLoadingStream: song.isYoutube,
@@ -202,6 +214,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       await queueManager.loadQueue(
         queueSongs,
         initialIndex: index == -1 ? 0 : index,
+        initialPosition: initialPosition,
       );
       final historyRepo = ref.read(historyRepositoryProvider);
       await historyRepo.recordPlay(song);
@@ -219,6 +232,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     final player = ref.read(audioPlayerProvider);
     try {
       if (player.playing) {
+        await _saveCurrentProgress();
         await player.pause();
       } else {
         await player.play();
@@ -246,6 +260,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
 
   Future<void> skipNext() async {
     if (state.isLoadingStream) return;
+    await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
     state = state.copyWith(isLoadingStream: true);
     try {
@@ -260,6 +275,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
 
   Future<void> skipPrevious() async {
     if (state.isLoadingStream) return;
+    await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
     state = state.copyWith(isLoadingStream: true);
     try {
@@ -280,6 +296,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     if (state.isLoadingStream) return;
     if (state.song?.id == nextSongId) return;
 
+    await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: nextSongId);
     state = state.copyWith(isLoadingStream: isYoutube);
     try {
@@ -343,5 +360,14 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
 
     _lastRecordedEarlyExitToken = token;
     await ref.read(mixtapeFeedbackRepositoryProvider).recordSkip(current);
+  }
+
+  Future<void> _saveCurrentProgress() async {
+    final song = state.song;
+    if (song == null || state.position <= Duration.zero) return;
+    final total = state.total > Duration.zero ? state.total : song.duration;
+    await ref
+        .read(historyRepositoryProvider)
+        .savePosition(song, state.position, total);
   }
 }

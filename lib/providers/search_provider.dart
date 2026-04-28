@@ -1,6 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../data/models/song.dart';
+import '../data/repositories/recent_search_repository.dart';
 import '../data/repositories/song_repository.dart';
 import 'youtube_provider.dart';
 
@@ -18,9 +19,26 @@ class SearchResults {
 }
 
 @riverpod
+Future<SearchResults> runSearch(Ref ref, String query) async {
+  final q = query.trim();
+  if (q.isEmpty) return const SearchResults.empty();
+
+  final songRepo = await ref.read(songRepositoryProvider.future);
+  final ytRepo = ref.read(ytSearchRepoProvider);
+
+  final localSongs = await songRepo.search(q);
+  final youtubeSongs = await ytRepo.search(q);
+  return SearchResults(local: localSongs, youtube: youtubeSongs);
+}
+
+enum SearchScope { main, playlistAdd }
+
+@riverpod
 class SearchNotifier extends _$SearchNotifier {
   @override
-  AsyncValue<SearchResults> build() => const AsyncData(SearchResults.empty());
+  AsyncValue<SearchResults> build(SearchScope scope) {
+    return const AsyncData(SearchResults.empty());
+  }
 
   Future<void> search(String query) async {
     final q = query.trim();
@@ -31,12 +49,11 @@ class SearchNotifier extends _$SearchNotifier {
 
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
-      final songRepo = await ref.read(songRepositoryProvider.future);
-      final ytRepo = ref.read(ytSearchRepoProvider);
-
-      final localSongs = await songRepo.search(q);
-      final youtubeSongs = await ytRepo.search(q);
-      return SearchResults(local: localSongs, youtube: youtubeSongs);
+      final results = await ref.read(runSearchProvider(q).future);
+      if (scope == SearchScope.main) {
+        await ref.read(recentSearchRepositoryProvider).add(q);
+      }
+      return results;
     });
   }
 }

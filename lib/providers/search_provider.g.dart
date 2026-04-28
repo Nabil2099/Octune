@@ -9,24 +9,106 @@ part of 'search_provider.dart';
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
 
+@ProviderFor(runSearch)
+final runSearchProvider = RunSearchFamily._();
+
+final class RunSearchProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<SearchResults>,
+          SearchResults,
+          FutureOr<SearchResults>
+        >
+    with $FutureModifier<SearchResults>, $FutureProvider<SearchResults> {
+  RunSearchProvider._({
+    required RunSearchFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'runSearchProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$runSearchHash();
+
+  @override
+  String toString() {
+    return r'runSearchProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<SearchResults> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<SearchResults> create(Ref ref) {
+    final argument = this.argument as String;
+    return runSearch(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is RunSearchProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$runSearchHash() => r'658e2acc2e3fdf9b90542edfc5168d449d7b49f4';
+
+final class RunSearchFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<SearchResults>, String> {
+  RunSearchFamily._()
+    : super(
+        retry: null,
+        name: r'runSearchProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  RunSearchProvider call(String query) =>
+      RunSearchProvider._(argument: query, from: this);
+
+  @override
+  String toString() => r'runSearchProvider';
+}
+
 @ProviderFor(SearchNotifier)
-final searchProvider = SearchNotifierProvider._();
+final searchProvider = SearchNotifierFamily._();
 
 final class SearchNotifierProvider
     extends $NotifierProvider<SearchNotifier, AsyncValue<SearchResults>> {
-  SearchNotifierProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'searchProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
+  SearchNotifierProvider._({
+    required SearchNotifierFamily super.from,
+    required SearchScope super.argument,
+  }) : super(
+         retry: null,
+         name: r'searchProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
 
   @override
   String debugGetCreateSourceHash() => _$searchNotifierHash();
+
+  @override
+  String toString() {
+    return r'searchProvider'
+        ''
+        '($argument)';
+  }
 
   @$internal
   @override
@@ -39,12 +121,50 @@ final class SearchNotifierProvider
       providerOverride: $SyncValueProvider<AsyncValue<SearchResults>>(value),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SearchNotifierProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
 }
 
-String _$searchNotifierHash() => r'8cf3ea2cbcbc6cdb4029e14016c237c5864845d9';
+String _$searchNotifierHash() => r'b3235d27ec3ae3e40f28f50106e14ca33958613c';
+
+final class SearchNotifierFamily extends $Family
+    with
+        $ClassFamilyOverride<
+          SearchNotifier,
+          AsyncValue<SearchResults>,
+          AsyncValue<SearchResults>,
+          AsyncValue<SearchResults>,
+          SearchScope
+        > {
+  SearchNotifierFamily._()
+    : super(
+        retry: null,
+        name: r'searchProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  SearchNotifierProvider call(SearchScope scope) =>
+      SearchNotifierProvider._(argument: scope, from: this);
+
+  @override
+  String toString() => r'searchProvider';
+}
 
 abstract class _$SearchNotifier extends $Notifier<AsyncValue<SearchResults>> {
-  AsyncValue<SearchResults> build();
+  late final _$args = ref.$arg as SearchScope;
+  SearchScope get scope => _$args;
+
+  AsyncValue<SearchResults> build(SearchScope scope);
   @$mustCallSuper
   @override
   void runBuild() {
@@ -58,6 +178,6 @@ abstract class _$SearchNotifier extends $Notifier<AsyncValue<SearchResults>> {
               Object?,
               Object?
             >;
-    element.handleCreate(ref, build);
+    element.handleCreate(ref, () => build(_$args));
   }
 }

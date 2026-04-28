@@ -44,6 +44,26 @@ class SongRepository {
         .toList();
   }
 
+  Future<List<Song>> songsByAlbum(String album) async {
+    final normalized = album.trim().toLowerCase();
+    final records = await _songsStore.find(_db);
+    return records
+        .map((record) => SongEntity.fromMap(record.key, record.value))
+        .where((song) => song.album.trim().toLowerCase() == normalized)
+        .map(_toSong)
+        .toList();
+  }
+
+  Future<List<Song>> songsByArtist(String artist) async {
+    final normalized = artist.trim().toLowerCase();
+    final records = await _songsStore.find(_db);
+    return records
+        .map((record) => SongEntity.fromMap(record.key, record.value))
+        .where((song) => song.artist.trim().toLowerCase() == normalized)
+        .map(_toSong)
+        .toList();
+  }
+
   Future<void> syncFromDevice() async {
     final hasPermission = await _mediaStoreRepo.requestPermission();
     if (!hasPermission) return;
@@ -192,8 +212,40 @@ class SongRepository {
         isFavorite: true,
         youtubeId: youtubeId,
         thumbnailUrl: song.thumbnailUrl,
+        cachedAudioPath: song.cachedAudioPath,
+        cacheStatus: song.cacheStatus,
+        lastVerifiedAt: song.lastVerifiedAt,
       );
       await _songsStore.add(txn, entity.toMap());
+    });
+  }
+
+  Future<SongEntity> ensureSongEntity(Song song) async {
+    return _db.transaction((txn) => _findOrCreateEntity(txn, song));
+  }
+
+  Future<SongEntity?> findYoutubeById(String youtubeId) async {
+    final record = await _songsStore.findFirst(
+      _db,
+      finder: Finder(filter: Filter.equals('youtubeId', youtubeId)),
+    );
+    if (record == null) return null;
+    return SongEntity.fromMap(record.key, record.value);
+  }
+
+  Future<void> updateCacheMetadata(
+    Song song, {
+    String? cachedAudioPath,
+    required SongCacheStatus cacheStatus,
+    int? lastVerifiedAt,
+  }) async {
+    await _db.transaction((txn) async {
+      final entity = await _findOrCreateEntity(txn, song);
+      entity
+        ..cachedAudioPath = cachedAudioPath
+        ..cacheStatus = cacheStatus
+        ..lastVerifiedAt = lastVerifiedAt;
+      await _songsStore.record(entity.id).put(txn, entity.toMap());
     });
   }
 
@@ -228,6 +280,49 @@ class SongRepository {
   }
 
   Song _toSong(SongEntity entity) => entity.toSong();
+
+  Future<SongEntity> _findOrCreateEntity(Transaction txn, Song song) async {
+    if (song.isLocal) {
+      final id = int.tryParse(song.id);
+      if (id != null) {
+        final existing = await _songsStore.record(id).get(txn);
+        if (existing != null) return SongEntity.fromMap(id, existing);
+      }
+    }
+
+    final youtubeId = song.youtubeId;
+    if (youtubeId != null) {
+      final existing = await _songsStore.findFirst(
+        txn,
+        finder: Finder(filter: Filter.equals('youtubeId', youtubeId)),
+      );
+      if (existing != null) {
+        return SongEntity.fromMap(existing.key, existing.value);
+      }
+    }
+
+    final id = await _songsStore.add(
+      txn,
+      SongEntity(
+        id: 0,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        path: song.localPath ?? '',
+        duration: song.duration.inMilliseconds,
+        dateAdded: DateTime.now().millisecondsSinceEpoch,
+        isFavorite: song.isFavorite,
+        youtubeId: song.youtubeId,
+        thumbnailUrl: song.thumbnailUrl,
+        artworkPath: song.artworkPath,
+        cachedAudioPath: song.cachedAudioPath,
+        cacheStatus: song.cacheStatus,
+        lastVerifiedAt: song.lastVerifiedAt,
+      ).toMap(),
+    );
+    final raw = await _songsStore.record(id).get(txn);
+    return SongEntity.fromMap(id, raw!);
+  }
 
   SongEntity _fromSongModel(int id, SongModel song) {
     return SongEntity(

@@ -174,4 +174,4 @@ final class AudioQueueManagerProvider
   }
 }
 
-String _$audioQueueManagerHash() => r'a13baecebb9ed389a7b88518a773540312dbe633';
+String _$audioQueueManagerHash() => r'c5bd88f68c3d462d4296116f36221f03796a6f93';

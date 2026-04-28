@@ -8,6 +8,8 @@ class HistoryEntity {
     this.artist,
     this.thumbnailUrl,
     this.duration,
+    this.lastPositionMs,
+    this.lastPlayedAt,
   });
 
   final int id;
@@ -18,6 +20,8 @@ class HistoryEntity {
   String? artist;
   String? thumbnailUrl;
   int? duration;
+  int? lastPositionMs;
+  int? lastPlayedAt;
 
   Map<String, Object?> toMap() {
     return {
@@ -28,6 +32,8 @@ class HistoryEntity {
       'artist': artist,
       'thumbnailUrl': thumbnailUrl,
       'duration': duration,
+      'lastPositionMs': lastPositionMs,
+      'lastPlayedAt': lastPlayedAt,
     };
   }
 
@@ -41,6 +47,8 @@ class HistoryEntity {
       artist: map['artist'] as String?,
       thumbnailUrl: map['thumbnailUrl'] as String?,
       duration: map['duration'] as int?,
+      lastPositionMs: map['lastPositionMs'] as int?,
+      lastPlayedAt: map['lastPlayedAt'] as int?,
     );
   }
 }

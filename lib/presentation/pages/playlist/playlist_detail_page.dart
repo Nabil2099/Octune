@@ -254,7 +254,7 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final searchState = ref.watch(searchProvider);
+    final searchState = ref.watch(searchProvider(SearchScope.playlistAdd));
     final localSongsAsync = ref.watch(localSongsProvider);
 
     return Column(
@@ -287,7 +287,9 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
             controller: _searchController,
             textInputAction: TextInputAction.search,
             onSubmitted: (value) {
-              ref.read(searchProvider.notifier).search(value);
+              ref
+                  .read(searchProvider(SearchScope.playlistAdd).notifier)
+                  .search(value);
             },
             decoration: InputDecoration(
               hintText: 'Search local library + YouTube',
@@ -295,7 +297,9 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
               suffixIcon: IconButton(
                 onPressed: () {
                   _searchController.clear();
-                  ref.read(searchProvider.notifier).search('');
+                  ref
+                      .read(searchProvider(SearchScope.playlistAdd).notifier)
+                      .search('');
                 },
                 icon: const Icon(Icons.close_rounded),
               ),

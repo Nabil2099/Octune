@@ -20,6 +20,18 @@ Stream<List<Song>> favoriteSongs(Ref ref) async* {
 }
 
 @riverpod
+Future<List<Song>> songsByAlbum(Ref ref, String album) async {
+  final repository = await ref.watch(songRepositoryProvider.future);
+  return repository.songsByAlbum(album);
+}
+
+@riverpod
+Future<List<Song>> songsByArtist(Ref ref, String artist) async {
+  final repository = await ref.watch(songRepositoryProvider.future);
+  return repository.songsByArtist(artist);
+}
+
+@riverpod
 class SongSyncNotifier extends _$SongSyncNotifier {
   @override
   AsyncValue<void> build() => const AsyncData(null);

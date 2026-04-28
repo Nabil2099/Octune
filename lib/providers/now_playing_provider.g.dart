@@ -42,7 +42,7 @@ final class NowPlayingNotifierProvider
 }
 
 String _$nowPlayingNotifierHash() =>
-    r'c4af284b6c1290bc86b3581f9a8ba7df71ed3dca';
+    r'3dfe0f75684084045383e00ccc8ccadc67000580';
 
 abstract class _$NowPlayingNotifier extends $Notifier<NowPlayingState> {
   NowPlayingState build();

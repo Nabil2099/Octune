@@ -55,3 +55,44 @@ final class HistoryRepositoryProvider
 }
 
 String _$historyRepositoryHash() => r'7446382c942e76e3857d68aebdc8b180325f4384';
+
+@ProviderFor(continueListening)
+final continueListeningProvider = ContinueListeningProvider._();
+
+final class ContinueListeningProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<ContinueListeningItem>>,
+          List<ContinueListeningItem>,
+          Stream<List<ContinueListeningItem>>
+        >
+    with
+        $FutureModifier<List<ContinueListeningItem>>,
+        $StreamProvider<List<ContinueListeningItem>> {
+  ContinueListeningProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'continueListeningProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$continueListeningHash();
+
+  @$internal
+  @override
+  $StreamProviderElement<List<ContinueListeningItem>> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<List<ContinueListeningItem>> create(Ref ref) {
+    return continueListening(ref);
+  }
+}
+
+String _$continueListeningHash() => r'c0ed73a96ae7649d030ff1fadf2cc1e0b7e3357b';

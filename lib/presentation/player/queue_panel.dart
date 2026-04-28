@@ -157,6 +157,10 @@ class _QueueTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final cacheStatus = SongCacheStatus.values.firstWhere(
+      (status) => status.name == item.extras?['cacheStatus'],
+      orElse: () => SongCacheStatus.none,
+    );
     final surface =
         isCurrent
             ? colorScheme.primary.withValues(alpha: 0.10)
@@ -181,14 +185,30 @@ class _QueueTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight:
-                              isCurrent ? FontWeight.w700 : FontWeight.w500,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(
+                                context,
+                              ).textTheme.bodyMedium?.copyWith(
+                                fontWeight:
+                                    isCurrent
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          if (cacheStatus == SongCacheStatus.cached)
+                            Icon(
+                              Icons.offline_pin_rounded,
+                              size: 16,
+                              color: colorScheme.primary,
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 2),
                       Text(

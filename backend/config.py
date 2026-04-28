@@ -12,7 +12,20 @@ YTDL_OPTIONS: dict = {
     "no_warnings": True,
     "nocheckcertificate": True,
     "extract_flat": False,
+    "noplaylist": True,
+    "socket_timeout": 10,
+    "retries": 2,
+    "fragment_retries": 2,
+    "extractor_retries": 2,
 }
 
 # ytmusicapi search defaults
 DEFAULT_SEARCH_LIMIT: int = 20
+
+# Backend endpoint guards. These keep the Flutter app from hanging forever when
+# YouTube Music or yt-dlp is having a bad day.
+SEARCH_TIMEOUT_SECONDS: int = 10
+TRACK_TIMEOUT_SECONDS: int = 12
+PLAYLIST_TIMEOUT_SECONDS: int = 18
+RECOMMENDATION_TIMEOUT_SECONDS: int = 45
+MIXTAPE_TIMEOUT_SECONDS: int = 55
