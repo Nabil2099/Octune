@@ -1,0 +1,116 @@
+"""Pydantic response schemas – kept thin for minimal JSON payloads."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+
+# ── Search ────────────────────────────────────────────────────────────
+
+class SearchTrack(BaseModel):
+    """Minimal track object returned by /search."""
+
+    id: str
+    title: str
+    artist: str
+    thumbnail: str | None = None
+    duration: str | None = None  # "mm:ss"
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchTrack]
+
+
+# ── Track detail ──────────────────────────────────────────────────────
+
+class TrackDetail(BaseModel):
+    """Full metadata returned by /track."""
+
+    id: str
+    title: str
+    artist: str
+    album: str | None = None
+    duration: str | None = None
+    thumbnail: str | None = None
+    related: list[SearchTrack] = []
+
+
+# ── Playlist ──────────────────────────────────────────────────────────
+
+class PlaylistTrack(BaseModel):
+    id: str
+    title: str
+    artist: str
+    thumbnail: str | None = None
+    duration: str | None = None
+
+
+class PlaylistDetail(BaseModel):
+    id: str
+    title: str
+    author: str | None = None
+    description: str | None = None
+    thumbnail: str | None = None
+    track_count: int = 0
+    tracks: list[PlaylistTrack] = []
+
+
+# ── Stream ────────────────────────────────────────────────────────────
+
+class StreamResponse(BaseModel):
+    url: str
+
+
+# ── Recommendations ──────────────────────────────────────────────────
+
+class RecommendationSong(BaseModel):
+    id: str
+    title: str
+    artist: str
+    album: str | None = None
+    duration_ms: int = 0
+    source: str = "local"
+    local_path: str | None = None
+    youtube_id: str | None = None
+    thumbnail_url: str | None = None
+    artwork_path: str | None = None
+    is_favorite: bool = False
+    play_count: int = 0
+
+
+class RecommendationRequest(BaseModel):
+    candidates: list[RecommendationSong]
+    recently_played: list[RecommendationSong] = []
+    limit: int = 12
+
+
+class RecommendationFeedback(BaseModel):
+    youtube_id: str
+    title: str | None = None
+    artist: str | None = None
+    album: str | None = None
+    liked: bool = False
+    skipped_count: int = 0
+
+
+class MixtapeRequest(BaseModel):
+    seeds: list[RecommendationSong]
+    feedback: list[RecommendationFeedback] = []
+    limit: int = 12
+
+
+class RecommendationItem(BaseModel):
+    song: RecommendationSong
+    score: float
+    reason: str
+
+
+class RecommendationResponse(BaseModel):
+    model: str
+    recommendations: list[RecommendationItem]
+
+
+# ── Error ─────────────────────────────────────────────────────────────
+
+class ErrorResponse(BaseModel):
+    detail: str

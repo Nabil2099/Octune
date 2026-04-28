@@ -1,0 +1,39 @@
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+import '../data/models/song.dart';
+import '../data/repositories/song_repository.dart';
+
+part 'song_provider.g.dart';
+
+@riverpod
+Stream<List<Song>> localSongs(Ref ref) async* {
+  final repository = await ref.watch(songRepositoryProvider.future);
+  yield* repository.watchAllSongModels();
+}
+
+@riverpod
+Stream<List<Song>> favoriteSongs(Ref ref) async* {
+  final repository = await ref.watch(songRepositoryProvider.future);
+  yield* repository.watchAllSongModels().map(
+    (songs) => songs.where((s) => s.isFavorite).toList(),
+  );
+}
+
+@riverpod
+class SongSyncNotifier extends _$SongSyncNotifier {
+  @override
+  AsyncValue<void> build() => const AsyncData(null);
+
+  Future<void> syncDeviceLibrary() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() async {
+      final repository = await ref.read(songRepositoryProvider.future);
+      await repository.syncFromDevice();
+    });
+  }
+
+  Future<void> toggleFavorite(Song song) async {
+    final repository = await ref.read(songRepositoryProvider.future);
+    await repository.toggleFavorite(song);
+  }
+}

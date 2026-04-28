@@ -1,0 +1,74 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../providers/now_playing_provider.dart';
+
+import '../../presentation/pages/home/home_page.dart';
+import '../../presentation/pages/library/library_page.dart';
+import '../../presentation/pages/search/search_page.dart';
+import '../../presentation/pages/settings/settings_page.dart';
+import '../../presentation/pages/playlist/playlist_detail_page.dart';
+import '../../presentation/pages/library/album_detail_page.dart';
+import '../../presentation/pages/library/artist_detail_page.dart';
+import '../../presentation/pages/splash/splash_page.dart';
+import '../../presentation/player/mini_player.dart';
+import '../../presentation/widgets/octun_nav_bar.dart';
+
+final router = GoRouter(
+  initialLocation: '/splash',
+  routes: [
+    GoRoute(path: '/splash', builder: (_, _) => const SplashPage()),
+    ShellRoute(
+      builder: (context, state, child) => AppShell(child: child),
+      routes: [
+        GoRoute(path: '/home', builder: (_, _) => const HomePage()),
+        GoRoute(path: '/library', builder: (_, _) => const LibraryPage()),
+        GoRoute(path: '/search', builder: (_, _) => const SearchPage()),
+        GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
+      ],
+    ),
+    GoRoute(
+      path: '/playlist/:id',
+      builder: (_, s) => PlaylistDetailPage(id: s.pathParameters['id']!),
+    ),
+    GoRoute(
+      path: '/album/:id',
+      builder: (_, s) => AlbumDetailPage(id: s.pathParameters['id']!),
+    ),
+    GoRoute(
+      path: '/artist/:id',
+      builder: (_, s) => ArtistDetailPage(id: s.pathParameters['id']!),
+    ),
+  ],
+);
+
+class AppShell extends ConsumerWidget {
+  const AppShell({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen(nowPlayingProvider.select((s) => s.playbackError), (prev, next) {
+      if (next != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(next),
+            backgroundColor: Theme.of(context).colorScheme.error,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    });
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          child,
+          const Align(alignment: Alignment.bottomCenter, child: MiniPlayer()),
+        ],
+      ),
+      bottomNavigationBar: const OctunNavBar(),
+    );
+  }
+}

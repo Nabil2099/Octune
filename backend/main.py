@@ -1,0 +1,293 @@
+"""Octune API – FastAPI backend for the Octune YouTube Music client.
+
+Run with:
+    uvicorn main:app --reload
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+
+from models.schemas import (
+    ErrorResponse,
+    MixtapeRequest,
+    PlaylistDetail,
+    RecommendationRequest,
+    RecommendationResponse,
+    SearchResponse,
+    StreamResponse,
+    TrackDetail,
+)
+from services.music_service import get_playlist, get_track, search_songs
+from services.recommendation_service import create_mixtape, recommend_music
+from services.stream_service import stream_service
+
+# ── Logging ───────────────────────────────────────────────────────────
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
+)
+logger = logging.getLogger("octune")
+
+ALLOWED_THUMBNAIL_HOSTS = {
+    "lh3.googleusercontent.com",
+    "yt3.googleusercontent.com",
+    "yt3.ggpht.com",
+    "i.ytimg.com",
+}
+
+# ── App ───────────────────────────────────────────────────────────────
+
+app = FastAPI(
+    title="Octune API",
+    description="Backend API for the Octune music player — search, metadata, and audio streaming powered by YouTube Music.",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "HEAD", "POST"],
+    allow_headers=["*"],
+)
+
+
+# ── Health ────────────────────────────────────────────────────────────
+
+@app.get("/", tags=["health"])
+async def health():
+    return {"status": "ok", "service": "octune-api"}
+
+
+# ── Thumbnails ────────────────────────────────────────────────────────
+
+@app.api_route(
+    "/thumbnail",
+    methods=["GET", "HEAD"],
+    responses={400: {"model": ErrorResponse}, 502: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Proxy a YouTube thumbnail for Flutter web",
+)
+async def thumbnail(
+    url: str = Query(..., min_length=1, description="Remote thumbnail URL"),
+):
+    """Fetches approved remote artwork so web clients can avoid CORS failures."""
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise HTTPException(status_code=400, detail="Unsupported thumbnail URL scheme")
+    if parsed.hostname not in ALLOWED_THUMBNAIL_HOSTS:
+        raise HTTPException(status_code=400, detail="Thumbnail host is not allowed")
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            upstream = await client.get(url)
+            upstream.raise_for_status()
+    except httpx.HTTPError as exc:
+        logger.warning("Thumbnail proxy failed for %r: %s", url, exc)
+        raise HTTPException(status_code=502, detail="Could not fetch thumbnail") from exc
+
+    content_type = upstream.headers.get("content-type", "image/jpeg")
+    if not content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="URL did not return an image")
+
+    return Response(
+        content=upstream.content,
+        media_type=content_type,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+# ── Search ────────────────────────────────────────────────────────────
+
+@app.get(
+    "/search",
+    response_model=SearchResponse,
+    responses={400: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Search YouTube Music for songs",
+)
+async def search(
+    q: str = Query(..., min_length=1, description="Search query"),
+    limit: int = Query(20, ge=1, le=50, description="Max results"),
+):
+    """Uses ytmusicapi to search for songs matching the query."""
+    try:
+        loop = asyncio.get_running_loop()
+        results = await loop.run_in_executor(None, search_songs, q, limit)
+        return SearchResponse(results=results)
+    except Exception as exc:
+        logger.exception("Search failed for q=%r", q)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# ── Track detail ──────────────────────────────────────────────────────
+
+@app.get(
+    "/track",
+    response_model=TrackDetail,
+    responses={404: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Get detailed metadata for a track",
+)
+async def track(
+    id: str = Query(..., min_length=1, description="YouTube video ID"),
+):
+    """Returns full track metadata plus related / similar tracks."""
+    try:
+        loop = asyncio.get_running_loop()
+        detail = await loop.run_in_executor(None, get_track, id)
+        return detail
+    except Exception as exc:
+        logger.exception("Track lookup failed for id=%r", id)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ── Playlist ──────────────────────────────────────────────────────────
+
+@app.get(
+    "/playlist",
+    response_model=PlaylistDetail,
+    responses={404: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Get playlist info and tracks",
+)
+async def playlist(
+    id: str = Query(..., min_length=1, description="YouTube Music playlist ID"),
+):
+    """Returns playlist metadata and its full track listing."""
+    try:
+        loop = asyncio.get_running_loop()
+        detail = await loop.run_in_executor(None, get_playlist, id)
+        return detail
+    except Exception as exc:
+        logger.exception("Playlist lookup failed for id=%r", id)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ── Stream ────────────────────────────────────────────────────────────
+
+@app.get(
+    "/stream",
+    response_model=StreamResponse,
+    responses={404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    tags=["streaming"],
+    summary="Get a direct audio stream URL",
+)
+async def stream(
+    id: str = Query(..., min_length=1, description="YouTube video ID"),
+):
+    """Extracts a playable audio stream URL via yt-dlp (cached for 5 min)."""
+    try:
+        url = await stream_service.get_stream_url(id)
+        return StreamResponse(url=url)
+    except RuntimeError as exc:
+        logger.warning("Stream extraction failed for id=%r: %s", id, exc)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Unexpected error extracting stream for id=%r", id)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.api_route(
+    "/audio/{video_id}",
+    methods=["GET", "HEAD"],
+    responses={
+        404: {"model": ErrorResponse},
+        416: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+    },
+    tags=["streaming"],
+    summary="Proxy an audio stream with range support",
+)
+async def audio(
+    request: Request,
+    video_id: str,
+    range: str | None = Header(None),
+):
+    """Proxies audio through the backend so web playback avoids CDN failures."""
+    try:
+        upstream, body = await stream_service.open_stream(video_id, range)
+    except RuntimeError as exc:
+        logger.warning("Audio proxy extraction failed for id=%r: %s", video_id, exc)
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Audio proxy failed to open id=%r", video_id)
+        raise HTTPException(status_code=502, detail="Could not open audio stream") from exc
+
+    if upstream.status_code == 416:
+        await stream_service.close_open_stream(upstream)
+        raise HTTPException(status_code=416, detail="Requested range is not satisfiable")
+    if upstream.status_code >= 400:
+        await stream_service.close_open_stream(upstream)
+        raise HTTPException(status_code=502, detail="Audio provider returned an error")
+
+    response_headers = {}
+    for header in (
+        "accept-ranges",
+        "content-length",
+        "content-range",
+        "content-type",
+    ):
+        if header in upstream.headers:
+            response_headers[header] = upstream.headers[header]
+    response_headers["Cache-Control"] = "no-store"
+
+    if request.method == "HEAD":
+        await stream_service.close_open_stream(upstream)
+        return Response(
+            status_code=upstream.status_code,
+            headers=response_headers,
+            media_type=response_headers.get("content-type", "audio/webm"),
+        )
+
+    return StreamingResponse(
+        body,
+        status_code=upstream.status_code,
+        headers=response_headers,
+        media_type=response_headers.get("content-type", "audio/webm"),
+    )
+
+
+# ── Recommendations ──────────────────────────────────────────────────
+
+@app.post(
+    "/recommendations",
+    response_model=RecommendationResponse,
+    responses={500: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Recommend music using a pretrained ML embedding model",
+)
+async def recommendations(payload: RecommendationRequest):
+    """Ranks candidate songs with sentence-transformers/all-MiniLM-L6-v2."""
+    try:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, recommend_music, payload)
+    except Exception as exc:
+        logger.exception("Recommendation generation failed")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post(
+    "/mixtape",
+    response_model=RecommendationResponse,
+    responses={500: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Create a YouTube Mixtape from recent listening history",
+)
+async def mixtape(payload: MixtapeRequest):
+    """Discovers related YouTube Music tracks and ranks them against recent YouTube seeds."""
+    try:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, create_mixtape, payload)
+    except Exception as exc:
+        logger.exception("Mixtape generation failed")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
