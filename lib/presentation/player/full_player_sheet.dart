@@ -101,40 +101,48 @@ class FullPlayerSheet extends ConsumerWidget {
     }
 
     final playerTab = SingleChildScrollView(
-      child: Column(
-        children: [
-          AlbumArtWidget(
-            title: song.title,
-            imageUrl: song.thumbnailUrl,
-            isYoutube: song.isYoutube,
-          ),
-          const SizedBox(height: 22),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.only(bottom: 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Text(
-                      song.title,
-                      style: Theme.of(context).textTheme.titleLarge,
-                      textAlign: TextAlign.center,
-                    ),
-                    Text(
-                      song.artist,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
+              const SizedBox(height: 10),
+              AlbumArtWidget(
+                title: song.title,
+                imageUrl: song.thumbnailUrl,
+                isYoutube: song.isYoutube,
               ),
+              const SizedBox(height: 24),
+              Text(
+                song.title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                song.artist,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.72),
+                ),
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 12),
               Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Consumer(
                     builder: (context, ref, _) {
                       final sleepTimer = ref.watch(sleepTimerProvider);
-                      return IconButton(
+                      return IconButton.filledTonal(
                         icon: Icon(
                           sleepTimer.isActive
                               ? Icons.timer
@@ -144,10 +152,12 @@ class FullPlayerSheet extends ConsumerWidget {
                             sleepTimer.isActive
                                 ? Theme.of(context).colorScheme.primary
                                 : null,
+                        tooltip: 'Sleep timer',
                         onPressed: () => _showSleepTimerDialog(context, ref),
                       );
                     },
                   ),
+                  const SizedBox(width: 12),
                   Consumer(
                     builder: (context, ref, _) {
                       final isFavorite = ref
@@ -156,7 +166,7 @@ class FullPlayerSheet extends ConsumerWidget {
                             data: (favs) => favs.any((s) => s.id == song.id),
                             orElse: () => false,
                           );
-                      return IconButton(
+                      return IconButton.filledTonal(
                         icon: Icon(
                           isFavorite ? Icons.favorite : Icons.favorite_border,
                         ),
@@ -164,6 +174,7 @@ class FullPlayerSheet extends ConsumerWidget {
                             isFavorite
                                 ? Theme.of(context).colorScheme.primary
                                 : null,
+                        tooltip: isFavorite ? 'Remove favorite' : 'Favorite',
                         onPressed: () async {
                           if (!isFavorite &&
                               nowPlaying.origin == PlaybackOrigin.mixtape &&
@@ -181,12 +192,11 @@ class FullPlayerSheet extends ConsumerWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+              const PlayerControls(),
             ],
           ),
-          const SizedBox(height: 14),
-          const PlayerControls(),
-          const QueuePanel(),
-        ],
+        ),
       ),
     );
 
@@ -210,13 +220,21 @@ class FullPlayerSheet extends ConsumerWidget {
                 ),
               ),
               TabBar(
-                tabs: const [Tab(text: 'Player'), Tab(text: 'Lyrics')],
+                tabs: const [
+                  Tab(text: 'Player'),
+                  Tab(text: 'Lyrics'),
+                  Tab(text: 'Queue'),
+                ],
                 dividerColor: Colors.transparent,
               ),
               const SizedBox(height: 12),
               Expanded(
                 child: TabBarView(
-                  children: [playerTab, LyricsView(song: song)],
+                  children: [
+                    playerTab,
+                    LyricsView(song: song),
+                    const QueuePanel(expanded: true),
+                  ],
                 ),
               ),
             ],
@@ -225,7 +243,7 @@ class FullPlayerSheet extends ConsumerWidget {
       ),
     );
 
-    final tabbedContent = DefaultTabController(length: 2, child: content);
+    final tabbedContent = DefaultTabController(length: 3, child: content);
 
     if (!settings.useDynamicColors) return tabbedContent;
 

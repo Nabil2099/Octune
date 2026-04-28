@@ -8,7 +8,9 @@ import '../../providers/audio_provider.dart';
 import '../../providers/now_playing_provider.dart';
 
 class QueuePanel extends ConsumerWidget {
-  const QueuePanel({super.key});
+  const QueuePanel({super.key, this.expanded = false});
+
+  final bool expanded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -31,108 +33,254 @@ class QueuePanel extends ConsumerWidget {
                 ? currentQueueIndex
                 : items.indexWhere((item) => item.id == nowPlaying.song?.id);
 
+        if (expanded) {
+          return _ExpandedQueuePanel(
+            items: items,
+            currentIndex: currentIndex,
+            nowPlaying: nowPlaying,
+          );
+        }
+
         return ExpansionTile(
           tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-          title: Row(
-            children: [
-              const Text('Queue'),
-              const SizedBox(width: 8),
-              Text(
-                currentIndex == -1
-                    ? '${items.length}'
-                    : '${currentIndex + 1}/${items.length}',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.62),
-                ),
-              ),
-            ],
-          ),
+          title: _QueueTitle(items: items, currentIndex: currentIndex),
           children: [
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 320),
-              child: ReorderableListView.builder(
-                shrinkWrap: true,
-                buildDefaultDragHandles: false,
+              child: _QueueList(
+                items: items,
+                currentIndex: currentIndex,
+                nowPlaying: nowPlaying,
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                proxyDecorator: (child, index, animation) {
-                  return Material(
-                    elevation: 6,
-                    borderRadius: BorderRadius.circular(10),
-                    color: Theme.of(context).colorScheme.surface,
-                    child: child,
-                  );
-                },
-                onReorder: (oldIndex, newIndex) async {
-                  final manager = await ref.read(
-                    audioQueueManagerProvider.future,
-                  );
-                  await manager.moveQueueItem(oldIndex, newIndex);
-                },
-                itemCount: items.length,
-                itemBuilder: (context, index) {
-                  final item = items[index];
-                  final isCurrent = currentIndex == index;
-                  final isYoutube =
-                      item.extras?['source'] == SongSource.youtube.name;
-                  final key =
-                      item.extras?['queueKey'] as String? ??
-                      '${item.id}-$index';
-                  return Dismissible(
-                    key: ValueKey(key),
-                    direction:
-                        isCurrent
-                            ? DismissDirection.none
-                            : DismissDirection.endToStart,
-                    background: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 3),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.error,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Align(
-                          alignment: Alignment.centerRight,
-                          child: Padding(
-                            padding: EdgeInsets.only(right: 20),
-                            child: Icon(
-                              Icons.delete_rounded,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    onDismissed: (_) async {
-                      final manager = await ref.read(
-                        audioQueueManagerProvider.future,
-                      );
-                      await manager.removeQueueItem(index);
-                    },
-                    child: _QueueTile(
-                      item: item,
-                      index: index,
-                      isCurrent: isCurrent,
-                      isLoading: isCurrent && nowPlaying.isLoadingStream,
-                      onTap:
-                          isCurrent
-                              ? null
-                              : () {
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .skipToQueueIndex(
-                                      index,
-                                      nextSongId: item.id,
-                                      isYoutube: isYoutube,
-                                    );
-                              },
-                    ),
-                  );
-                },
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+}
+
+class _QueueTitle extends StatelessWidget {
+  const _QueueTitle({required this.items, required this.currentIndex});
+
+  final List<MediaItem> items;
+  final int currentIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Text('Queue'),
+        const SizedBox(width: 8),
+        Text(
+          currentIndex == -1
+              ? '${items.length}'
+              : '${currentIndex + 1}/${items.length}',
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.62),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExpandedQueuePanel extends ConsumerWidget {
+  const _ExpandedQueuePanel({
+    required this.items,
+    required this.currentIndex,
+    required this.nowPlaying,
+  });
+
+  final List<MediaItem> items;
+  final int currentIndex;
+  final NowPlayingState nowPlaying;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final currentItem =
+        currentIndex >= 0 && currentIndex < items.length
+            ? items[currentIndex]
+            : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (currentItem != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colorScheme.primary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: colorScheme.primary.withValues(alpha: 0.14),
+              ),
+            ),
+            child: Row(
+              children: [
+                _QueueArtwork(uri: currentItem.artUri, size: 58),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        currentItem.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        currentItem.artist ?? 'Unknown artist',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurface.withValues(alpha: 0.66),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _QueueStatusIcon(
+                  isCurrent: true,
+                  isLoading: nowPlaying.isLoadingStream,
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Up Next',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+            ),
+            Text(
+              currentIndex == -1
+                  ? '${items.length} tracks'
+                  : '${currentIndex + 1} of ${items.length}',
+              style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: colorScheme.onSurface.withValues(alpha: 0.58),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.tonalIcon(
+            onPressed:
+                nowPlaying.isLoadingStream
+                    ? null
+                    : () =>
+                        ref.read(nowPlayingProvider.notifier).toggleShuffle(),
+            icon: const Icon(Icons.shuffle_rounded),
+            label: Text(nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle'),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _QueueList(
+            items: items,
+            currentIndex: currentIndex,
+            nowPlaying: nowPlaying,
+            padding: const EdgeInsets.fromLTRB(0, 2, 0, 18),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _QueueList extends ConsumerWidget {
+  const _QueueList({
+    required this.items,
+    required this.currentIndex,
+    required this.nowPlaying,
+    required this.padding,
+  });
+
+  final List<MediaItem> items;
+  final int currentIndex;
+  final NowPlayingState nowPlaying;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ReorderableListView.builder(
+      shrinkWrap: false,
+      buildDefaultDragHandles: false,
+      padding: padding,
+      proxyDecorator: (child, index, animation) {
+        return Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(12),
+          color: Theme.of(context).colorScheme.surface,
+          child: child,
+        );
+      },
+      onReorder: (oldIndex, newIndex) async {
+        final manager = await ref.read(audioQueueManagerProvider.future);
+        await manager.moveQueueItem(oldIndex, newIndex);
+      },
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        final isCurrent = currentIndex == index;
+        final isYoutube = item.extras?['source'] == SongSource.youtube.name;
+        final key = item.extras?['queueKey'] as String? ?? '${item.id}-$index';
+        return Dismissible(
+          key: ValueKey(key),
+          direction:
+              isCurrent ? DismissDirection.none : DismissDirection.endToStart,
+          background: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.error,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: EdgeInsets.only(right: 20),
+                  child: Icon(Icons.delete_rounded, color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+          onDismissed: (_) async {
+            final manager = await ref.read(audioQueueManagerProvider.future);
+            await manager.removeQueueItem(index);
+          },
+          child: _QueueTile(
+            item: item,
+            index: index,
+            isCurrent: isCurrent,
+            isLoading: isCurrent && nowPlaying.isLoadingStream,
+            onTap:
+                isCurrent
+                    ? null
+                    : () {
+                      ref
+                          .read(nowPlayingProvider.notifier)
+                          .skipToQueueIndex(
+                            index,
+                            nextSongId: item.id,
+                            isYoutube: isYoutube,
+                          );
+                    },
+          ),
         );
       },
     );
@@ -170,10 +318,10 @@ class _QueueTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Material(
         color: surface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(
@@ -251,9 +399,10 @@ class _QueueTile extends StatelessWidget {
 }
 
 class _QueueArtwork extends StatelessWidget {
-  const _QueueArtwork({required this.uri});
+  const _QueueArtwork({required this.uri, this.size = 42});
 
   final Uri? uri;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -261,8 +410,8 @@ class _QueueArtwork extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(7),
       child: Container(
-        width: 42,
-        height: 42,
+        width: size,
+        height: size,
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         child:
             url != null && uri!.scheme.startsWith('http')
