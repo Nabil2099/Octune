@@ -64,7 +64,7 @@ final class RunSearchProvider
   }
 }
 
-String _$runSearchHash() => r'658e2acc2e3fdf9b90542edfc5168d449d7b49f4';
+String _$runSearchHash() => r'bbe38b4b4218f14f16eed3a4ff3c0fed70a29691';
 
 final class RunSearchFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<SearchResults>, String> {

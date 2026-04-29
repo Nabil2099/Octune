@@ -11,13 +11,20 @@ class MiniPlayer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nowPlaying = ref.watch(nowPlayingProvider);
+    final song = ref.watch(nowPlayingProvider.select((state) => state.song));
+    final isLoading = ref.watch(
+      nowPlayingProvider.select((state) => state.isLoadingStream),
+    );
+    final isPlaying = ref.watch(
+      nowPlayingProvider.select((state) => state.isPlaying),
+    );
     final notifier = ref.read(nowPlayingProvider.notifier);
-    final song = nowPlaying.song;
 
     if (song == null) {
       return const SizedBox.shrink();
     }
+
+    final controlsBlocked = isLoading && !isPlaying;
 
     return InkWell(
       onTap: () {
@@ -82,9 +89,7 @@ class MiniPlayer extends ConsumerWidget {
                     ),
                     IconButton(
                       onPressed:
-                          nowPlaying.isLoadingStream
-                              ? null
-                              : notifier.replayCurrent,
+                          controlsBlocked ? null : notifier.replayCurrent,
                       icon: const Icon(Icons.replay_rounded),
                       tooltip: 'Replay',
                       visualDensity: VisualDensity.compact,
@@ -96,11 +101,9 @@ class MiniPlayer extends ConsumerWidget {
                     ),
                     IconButton.filled(
                       onPressed:
-                          nowPlaying.isLoadingStream
-                              ? null
-                              : notifier.togglePlayPause,
+                          controlsBlocked ? null : notifier.togglePlayPause,
                       icon:
-                          nowPlaying.isLoadingStream
+                          controlsBlocked
                               ? const SizedBox(
                                 width: 18,
                                 height: 18,
@@ -109,7 +112,7 @@ class MiniPlayer extends ConsumerWidget {
                                 ),
                               )
                               : Icon(
-                                nowPlaying.isPlaying
+                                isPlaying
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
                               ),
@@ -124,18 +127,34 @@ class MiniPlayer extends ConsumerWidget {
                 ),
               ),
             ),
-            if (nowPlaying.total.inMilliseconds > 0)
-              LinearProgressIndicator(
-                value: (nowPlaying.position.inMilliseconds /
-                        nowPlaying.total.inMilliseconds)
-                    .clamp(0.0, 1.0),
-                minHeight: 2,
-                backgroundColor: Colors.transparent,
-                valueColor: AlwaysStoppedAnimation<Color>(AppColors.raspberry),
-              ),
+            const _MiniPlayerProgress(),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MiniPlayerProgress extends ConsumerWidget {
+  const _MiniPlayerProgress();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final progress = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (position: state.position, total: state.total),
+      ),
+    );
+    if (progress.total.inMilliseconds <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    return LinearProgressIndicator(
+      value: (progress.position.inMilliseconds / progress.total.inMilliseconds)
+          .clamp(0.0, 1.0),
+      minHeight: 2,
+      backgroundColor: Colors.transparent,
+      valueColor: AlwaysStoppedAnimation<Color>(AppColors.raspberry),
     );
   }
 }

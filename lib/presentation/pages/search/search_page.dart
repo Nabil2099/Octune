@@ -29,6 +29,15 @@ enum _SearchSongAction {
 
 enum _SearchFilter { all, local, youtube, favorites }
 
+List<Song> buildPlaybackWindow(List<Song> songs, Song selected) {
+  final index = songs.indexWhere((song) => song.id == selected.id);
+  if (index == -1) return [selected];
+
+  final start = index - 5 < 0 ? 0 : index - 5;
+  final end = index + 26 > songs.length ? songs.length : index + 26;
+  return songs.sublist(start, end);
+}
+
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -43,7 +52,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void initState() {
     super.initState();
-    _controller.addListener(() => setState(() {}));
   }
 
   @override
@@ -234,7 +242,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     children: [
                       _SearchField(
                         controller: _controller,
-                        showClear: _controller.text.isNotEmpty,
                         onSubmitted: _submitSearch,
                         onClear: _clearSearch,
                       ),
@@ -297,34 +304,48 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         );
                       }
 
-                      return ListView(
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 132),
-                        children: [
-                          if (filtered.local.isNotEmpty)
-                            _ResultSection(
-                              title:
-                                  _filter == _SearchFilter.favorites
-                                      ? 'Favorites'
-                                      : 'Local',
-                              songs: filtered.local,
-                              onTap: (song) {
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .playSong(song, filtered.local);
-                              },
-                              onAction: _handleSongAction,
+                      return CustomScrollView(
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 132),
+                            sliver: SliverMainAxisGroup(
+                              slivers: [
+                                if (filtered.local.isNotEmpty)
+                                  _ResultSection(
+                                    title:
+                                        _filter == _SearchFilter.favorites
+                                            ? 'Favorites'
+                                            : 'Local',
+                                    songs: filtered.local,
+                                    onTap: (song) {
+                                      final queue = buildPlaybackWindow(
+                                        filtered.local,
+                                        song,
+                                      );
+                                      ref
+                                          .read(nowPlayingProvider.notifier)
+                                          .playSong(song, queue);
+                                    },
+                                    onAction: _handleSongAction,
+                                  ),
+                                if (filtered.youtube.isNotEmpty)
+                                  _ResultSection(
+                                    title: 'YouTube Music',
+                                    songs: filtered.youtube,
+                                    onTap: (song) {
+                                      final queue = buildPlaybackWindow(
+                                        filtered.youtube,
+                                        song,
+                                      );
+                                      ref
+                                          .read(nowPlayingProvider.notifier)
+                                          .playSong(song, queue);
+                                    },
+                                    onAction: _handleSongAction,
+                                  ),
+                              ],
                             ),
-                          if (filtered.youtube.isNotEmpty)
-                            _ResultSection(
-                              title: 'YouTube Music',
-                              songs: filtered.youtube,
-                              onTap: (song) {
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .playSong(song, filtered.youtube);
-                              },
-                              onAction: _handleSongAction,
-                            ),
+                          ),
                         ],
                       );
                     },
@@ -369,13 +390,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 class _SearchField extends StatelessWidget {
   const _SearchField({
     required this.controller,
-    required this.showClear,
     required this.onSubmitted,
     required this.onClear,
   });
 
   final TextEditingController controller;
-  final bool showClear;
   final VoidCallback onSubmitted;
   final VoidCallback onClear;
 
@@ -391,14 +410,17 @@ class _SearchField extends StatelessWidget {
         decoration: InputDecoration(
           hintText: 'Search songs, artists, albums...',
           prefixIcon: const Icon(Icons.search_rounded),
-          suffixIcon:
-              showClear
-                  ? IconButton(
-                    tooltip: 'Clear search',
-                    onPressed: onClear,
-                    icon: const Icon(Icons.close_rounded),
-                  )
-                  : null,
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              if (value.text.isEmpty) return const SizedBox.shrink();
+              return IconButton(
+                tooltip: 'Clear search',
+                onPressed: onClear,
+                icon: const Icon(Icons.close_rounded),
+              );
+            },
+          ),
           filled: true,
           fillColor: AppColors.surfaceContainer.withValues(alpha: 0.72),
           contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -584,14 +606,16 @@ class _ResultSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _SectionTitle(title: '$title (${songs.length})'),
-          ...songs.map(
-            (song) => DecoratedBox(
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: _SectionTitle(title: '$title (${songs.length})'),
+        ),
+        SliverList.builder(
+          itemCount: songs.length,
+          itemBuilder: (context, index) {
+            final song = songs[index];
+            return DecoratedBox(
               decoration: BoxDecoration(
                 color:
                     song.isYoutube
@@ -611,10 +635,11 @@ class _ResultSection extends StatelessWidget {
                   onSelected: (action) => onAction(action, song),
                 ),
               ),
-            ),
-          ),
-        ],
-      ),
+            );
+          },
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      ],
     );
   }
 }

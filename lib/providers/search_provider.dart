@@ -26,9 +26,11 @@ Future<SearchResults> runSearch(Ref ref, String query) async {
   final songRepo = await ref.read(songRepositoryProvider.future);
   final ytRepo = ref.read(ytSearchRepoProvider);
 
-  final localSongs = await songRepo.search(q);
-  final youtubeSongs = await ytRepo.search(q);
-  return SearchResults(local: localSongs, youtube: youtubeSongs);
+  final results = await Future.wait<List<Song>>([
+    songRepo.search(q),
+    ytRepo.search(q),
+  ]);
+  return SearchResults(local: results[0], youtube: results[1]);
 }
 
 enum SearchScope { main, playlistAdd }

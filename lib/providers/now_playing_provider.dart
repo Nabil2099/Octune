@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -77,6 +78,8 @@ enum PlaybackOrigin { normal, mixtape }
 @Riverpod(keepAlive: true)
 class NowPlayingNotifier extends _$NowPlayingNotifier {
   bool _bound = false;
+  bool _resolvingCurrentStream = false;
+  bool _loadingSuppressedUntilPlay = false;
   String? _lastRecordedEarlyExitToken;
   DateTime? _lastProgressSavedAt;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -120,6 +123,24 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     _subscriptions.add(
       player.playingStream.listen((playing) {
         state = state.copyWith(isPlaying: playing);
+        if (playing) {
+          _loadingSuppressedUntilPlay = false;
+        } else {
+          _resolvingCurrentStream = false;
+          _loadingSuppressedUntilPlay = true;
+        }
+        _syncLoadingFromPlayer();
+      }),
+    );
+
+    _subscriptions.add(
+      player.processingStateStream.listen((processingState) {
+        if (processingState == ProcessingState.ready ||
+            processingState == ProcessingState.completed ||
+            processingState == ProcessingState.idle) {
+          _resolvingCurrentStream = false;
+        }
+        _syncLoadingFromPlayer(processingState: processingState);
       }),
     );
 
@@ -189,6 +210,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
             total: item.duration ?? Duration.zero,
             songStartedAt: isNewSong ? DateTime.now() : state.songStartedAt,
           );
+          _syncLoadingFromPlayer();
         }),
       );
     });
@@ -202,11 +224,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }) async {
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
-    state = state.copyWith(
-      isLoadingStream: song.isYoutube,
-      origin: origin,
-      songStartedAt: DateTime.now(),
-    );
+    _loadingSuppressedUntilPlay = false;
+    _setResolvingCurrentStream(song.isYoutube);
+    state = state.copyWith(origin: origin, songStartedAt: DateTime.now());
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
       final index = queueSongs.indexWhere((s) => s.id == song.id);
@@ -222,19 +242,20 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       _showPlaybackError('Could not play "${song.title}".');
       final player = ref.read(audioPlayerProvider);
       await player.stop();
-    } finally {
-      state = state.copyWith(isLoadingStream: false);
+      _setResolvingCurrentStream(false);
     }
   }
 
   Future<void> togglePlayPause() async {
-    if (state.isLoadingStream) return;
     final player = ref.read(audioPlayerProvider);
+    if (state.isLoadingStream && !player.playing) return;
     try {
       if (player.playing) {
+        _setResolvingCurrentStream(false);
         await _saveCurrentProgress();
         await player.pause();
       } else {
+        _loadingSuppressedUntilPlay = false;
         await player.play();
       }
     } catch (e) {
@@ -251,10 +272,13 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     if (state.isLoadingStream) return;
     final player = ref.read(audioPlayerProvider);
     try {
+      _setResolvingCurrentStream(false);
+      _loadingSuppressedUntilPlay = false;
       await player.seek(Duration.zero);
       await player.play();
     } catch (e) {
       _showPlaybackError('Could not replay this track.');
+      _setResolvingCurrentStream(false);
     }
   }
 
@@ -262,14 +286,17 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     if (state.isLoadingStream) return;
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
-    state = state.copyWith(isLoadingStream: true);
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
+      final player = ref.read(audioPlayerProvider);
+      final nextIndex = player.nextIndex;
+      final nextIsYoutube = _isQueueItemYoutube(nextIndex);
+      _loadingSuppressedUntilPlay = false;
+      _setResolvingCurrentStream(nextIsYoutube);
       await queueManager.skipNext();
     } catch (e) {
       _showPlaybackError('Could not play the next track.');
-    } finally {
-      state = state.copyWith(isLoadingStream: false);
+      _setResolvingCurrentStream(false);
     }
   }
 
@@ -277,14 +304,17 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     if (state.isLoadingStream) return;
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
-    state = state.copyWith(isLoadingStream: true);
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
+      final player = ref.read(audioPlayerProvider);
+      final previousIndex = player.previousIndex;
+      final previousIsYoutube = _isQueueItemYoutube(previousIndex);
+      _loadingSuppressedUntilPlay = false;
+      _setResolvingCurrentStream(previousIsYoutube);
       await queueManager.skipPrevious();
     } catch (e) {
       _showPlaybackError('Could not play the previous track.');
-    } finally {
-      state = state.copyWith(isLoadingStream: false);
+      _setResolvingCurrentStream(false);
     }
   }
 
@@ -298,14 +328,14 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
 
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: nextSongId);
-    state = state.copyWith(isLoadingStream: isYoutube);
+    _loadingSuppressedUntilPlay = false;
+    _setResolvingCurrentStream(isYoutube);
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
       await queueManager.skipToIndex(index);
     } catch (e) {
       _showPlaybackError('Could not play this queued track.');
-    } finally {
-      state = state.copyWith(isLoadingStream: false);
+      _setResolvingCurrentStream(false);
     }
   }
 
@@ -330,10 +360,53 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }
 
   void _showPlaybackError(String message) {
-    state = state.copyWith(playbackError: message);
+    _resolvingCurrentStream = false;
+    _loadingSuppressedUntilPlay = true;
+    state = state.copyWith(playbackError: message, isLoadingStream: false);
     Future.delayed(const Duration(seconds: 4), () {
       if (_bound) state = state.copyWith(playbackError: null);
     });
+  }
+
+  void _setResolvingCurrentStream(bool resolving) {
+    _resolvingCurrentStream = resolving;
+    _syncLoadingFromPlayer();
+  }
+
+  void _syncLoadingFromPlayer({ProcessingState? processingState}) {
+    if (!_bound) return;
+    final player = ref.read(audioPlayerProvider);
+    final nextLoading = _shouldShowLoading(
+      processingState ?? player.processingState,
+      resolvingStream: _resolvingCurrentStream,
+      isPlaying: player.playing,
+      suppressUntilPlay: _loadingSuppressedUntilPlay,
+    );
+    if (state.isLoadingStream != nextLoading) {
+      state = state.copyWith(isLoadingStream: nextLoading);
+    }
+  }
+
+  bool _shouldShowLoading(
+    ProcessingState processingState, {
+    required bool resolvingStream,
+    required bool isPlaying,
+    required bool suppressUntilPlay,
+  }) {
+    if (isPlaying || processingState == ProcessingState.ready) return false;
+    if (suppressUntilPlay) return false;
+    return resolvingStream ||
+        processingState == ProcessingState.loading ||
+        processingState == ProcessingState.buffering;
+  }
+
+  bool _isQueueItemYoutube(int? index) {
+    if (index == null) return false;
+    final sequence = ref.read(audioPlayerProvider).sequence;
+    if (index < 0 || index >= sequence.length) return false;
+    final item = sequence[index].tag;
+    return item is MediaItem &&
+        item.extras?['source'] == SongSource.youtube.name;
   }
 
   Future<void> _recordMixtapeEarlyExitIfNeeded({String? nextSongId}) async {

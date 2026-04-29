@@ -87,7 +87,7 @@ final class DiscoveryDashboardProvider
 }
 
 String _$discoveryDashboardHash() =>
-    r'549d8217c61664b8674daca23b3176d7e20df413';
+    r'3b487c273cd025cc9935540f3bb08a6bfce1058f';
 
 abstract class _$DiscoveryDashboard extends $AsyncNotifier<DiscoveryResponse> {
   FutureOr<DiscoveryResponse> build();

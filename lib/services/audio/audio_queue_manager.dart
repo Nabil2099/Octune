@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:flutter/foundation.dart';
@@ -50,12 +52,12 @@ class AudioQueueManager {
   }
 
   void _listenToAdvance() {
-    _player.currentIndexStream.listen((index) async {
+    _player.currentIndexStream.listen((index) {
       if (index == null || _audioSources.isEmpty) return;
 
       // Pre-resolve the next item so gapless playback works
       if (index + 1 < _audioSources.length) {
-        await resolveIndex(index + 1);
+        unawaited(resolveIndex(index + 1));
       }
     });
   }
@@ -198,11 +200,11 @@ class AudioQueueManager {
       initialPosition: initialPosition,
     );
     await _audioHandler.updateQueue(mediaItems);
-    await _player.play();
+    _startPlayback();
 
     // Eagerly resolve the next track for gapless playback
     if (safeInitialIndex + 1 < _audioSources.length) {
-      resolveIndex(safeInitialIndex + 1);
+      unawaited(resolveIndex(safeInitialIndex + 1));
     }
   }
 
@@ -210,9 +212,9 @@ class AudioQueueManager {
     if (index < 0 || index >= _audioSources.length) return;
     await resolveIndex(index, throwOnError: true);
     await _player.seek(Duration.zero, index: index);
-    await _player.play();
+    _startPlayback();
     if (index + 1 < _audioSources.length) {
-      resolveIndex(index + 1);
+      unawaited(resolveIndex(index + 1));
     }
   }
 
@@ -319,7 +321,7 @@ class AudioQueueManager {
     final sourceStr = item.extras?['source'];
     if (sourceStr == SongSource.local.name) {
       final path = item.extras!['localPath'] as String;
-      return AudioSource.uri(Uri.parse('file://$path'), tag: item);
+      return AudioSource.uri(Uri.file(path), tag: item);
     }
 
     if (kIsWeb) {
@@ -345,6 +347,14 @@ class AudioQueueManager {
           streamUrl == null || streamUrl.startsWith('file://')
               ? null
               : _ytHeaders,
+    );
+  }
+
+  void _startPlayback() {
+    unawaited(
+      _player.play().catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Playback start failed: $error');
+      }),
     );
   }
 }

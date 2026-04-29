@@ -89,7 +89,11 @@ class FullPlayerSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nowPlaying = ref.watch(nowPlayingProvider);
+    final nowPlaying = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (song: state.song, origin: state.origin),
+      ),
+    );
     final song = nowPlaying.song;
     final settings = ref.watch(appSettingsProvider);
     final apiClient = ref.watch(apiClientProvider);

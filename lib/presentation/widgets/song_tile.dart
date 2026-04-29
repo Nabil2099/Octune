@@ -16,8 +16,12 @@ class SongTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nowPlaying = ref.watch(nowPlayingProvider);
-    final isPlaying = nowPlaying.song?.id == song.id;
+    final playback = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (songId: state.song?.id, isPlaying: state.isPlaying),
+      ),
+    );
+    final isActive = playback.songId == song.id && playback.isPlaying;
 
     return ListTile(
       onTap: onTap,
@@ -55,13 +59,10 @@ class SongTile extends ConsumerWidget {
       ),
       trailing:
           trailing == null
-              ? WaveIndicator(active: isPlaying && nowPlaying.isPlaying)
+              ? WaveIndicator(active: isActive)
               : Row(
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  WaveIndicator(active: isPlaying && nowPlaying.isPlaying),
-                  trailing!,
-                ],
+                children: [WaveIndicator(active: isActive), trailing!],
               ),
     );
   }

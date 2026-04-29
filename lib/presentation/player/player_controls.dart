@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/utils/duration_formatter.dart';
 import '../../providers/now_playing_provider.dart';
 
 class PlayerControls extends ConsumerWidget {
@@ -8,9 +9,22 @@ class PlayerControls extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nowPlaying = ref.watch(nowPlayingProvider);
+    final nowPlaying = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (
+          position: state.position,
+          total: state.total,
+          isLoadingStream: state.isLoadingStream,
+          isPlaying: state.isPlaying,
+          isShuffled: state.isShuffled,
+          repeat: state.repeat,
+        ),
+      ),
+    );
     final notifier = ref.read(nowPlayingProvider.notifier);
     final controlsEnabled = !nowPlaying.isLoadingStream;
+    final playPauseEnabled =
+        !nowPlaying.isLoadingStream || nowPlaying.isPlaying;
 
     final totalMs = nowPlaying.total.inMilliseconds;
     final positionMs = nowPlaying.position.inMilliseconds.clamp(
@@ -27,6 +41,31 @@ class PlayerControls extends ConsumerWidget {
             notifier.seek(Duration(milliseconds: value.toInt()));
           },
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            children: [
+              Text(
+                formatDuration(nowPlaying.position),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.68),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                formatDuration(nowPlaying.total),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.68),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
@@ -45,9 +84,9 @@ class PlayerControls extends ConsumerWidget {
               icon: const Icon(Icons.skip_previous_rounded),
             ),
             IconButton.filled(
-              onPressed: controlsEnabled ? notifier.togglePlayPause : null,
+              onPressed: playPauseEnabled ? notifier.togglePlayPause : null,
               icon:
-                  nowPlaying.isLoadingStream
+                  nowPlaying.isLoadingStream && !nowPlaying.isPlaying
                       ? const SizedBox(
                         width: 20,
                         height: 20,

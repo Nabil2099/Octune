@@ -17,7 +17,15 @@ class QueuePanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final queueAsync = ref.watch(queueItemsProvider);
     final currentQueueIndex = ref.watch(currentQueueIndexProvider).value;
-    final nowPlaying = ref.watch(nowPlayingProvider);
+    final nowPlaying = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (
+          song: state.song,
+          isLoadingStream: state.isLoadingStream,
+          isShuffled: state.isShuffled,
+        ),
+      ),
+    );
 
     return queueAsync.when(
       loading: () => const SizedBox.shrink(),
@@ -38,7 +46,9 @@ class QueuePanel extends ConsumerWidget {
           return _ExpandedQueuePanel(
             items: items,
             currentIndex: currentIndex,
-            nowPlaying: nowPlaying,
+            currentSong: nowPlaying.song,
+            isLoadingStream: nowPlaying.isLoadingStream,
+            isShuffled: nowPlaying.isShuffled,
           );
         }
 
@@ -51,7 +61,7 @@ class QueuePanel extends ConsumerWidget {
               child: _QueueList(
                 items: items,
                 currentIndex: currentIndex,
-                nowPlaying: nowPlaying,
+                isLoadingStream: nowPlaying.isLoadingStream,
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
               ),
             ),
@@ -93,12 +103,16 @@ class _ExpandedQueuePanel extends ConsumerWidget {
   const _ExpandedQueuePanel({
     required this.items,
     required this.currentIndex,
-    required this.nowPlaying,
+    required this.currentSong,
+    required this.isLoadingStream,
+    required this.isShuffled,
   });
 
   final List<MediaItem> items;
   final int currentIndex;
-  final NowPlayingState nowPlaying;
+  final Song? currentSong;
+  final bool isLoadingStream;
+  final bool isShuffled;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -148,10 +162,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
                     ],
                   ),
                 ),
-                _QueueStatusIcon(
-                  isCurrent: true,
-                  isLoading: nowPlaying.isLoadingStream,
-                ),
+                _QueueStatusIcon(isCurrent: true, isLoading: isLoadingStream),
               ],
             ),
           ),
@@ -181,15 +192,15 @@ class _ExpandedQueuePanel extends ConsumerWidget {
           width: double.infinity,
           child: FilledButton.tonalIcon(
             onPressed:
-                nowPlaying.isLoadingStream
+                isLoadingStream
                     ? null
                     : () =>
                         ref.read(nowPlayingProvider.notifier).toggleShuffle(),
             icon: const Icon(Icons.shuffle_rounded),
-            label: Text(nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle'),
+            label: Text(isShuffled ? 'Shuffle On' : 'Shuffle'),
           ),
         ),
-        if (nowPlaying.song?.isYoutube ?? false) ...[
+        if (currentSong?.isYoutube ?? false) ...[
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
@@ -200,7 +211,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
                   isScrollControlled: true,
                   useSafeArea: true,
                   backgroundColor: Theme.of(context).colorScheme.surface,
-                  builder: (_) => TrackRadioSheet(song: nowPlaying.song!),
+                  builder: (_) => TrackRadioSheet(song: currentSong!),
                 );
               },
               icon: const Icon(Icons.auto_awesome_rounded),
@@ -213,7 +224,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
           child: _QueueList(
             items: items,
             currentIndex: currentIndex,
-            nowPlaying: nowPlaying,
+            isLoadingStream: isLoadingStream,
             padding: const EdgeInsets.fromLTRB(0, 2, 0, 18),
           ),
         ),
@@ -226,13 +237,13 @@ class _QueueList extends ConsumerWidget {
   const _QueueList({
     required this.items,
     required this.currentIndex,
-    required this.nowPlaying,
+    required this.isLoadingStream,
     required this.padding,
   });
 
   final List<MediaItem> items;
   final int currentIndex;
-  final NowPlayingState nowPlaying;
+  final bool isLoadingStream;
   final EdgeInsets padding;
 
   @override
@@ -287,7 +298,7 @@ class _QueueList extends ConsumerWidget {
             item: item,
             index: index,
             isCurrent: isCurrent,
-            isLoading: isCurrent && nowPlaying.isLoadingStream,
+            isLoading: isCurrent && isLoadingStream,
             onTap:
                 isCurrent
                     ? null
