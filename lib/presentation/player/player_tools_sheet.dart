@@ -30,148 +30,154 @@ class PlayerToolsSheet extends ConsumerWidget {
     );
     final nowPlayingNotifier = ref.read(nowPlayingProvider.notifier);
 
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 42,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.28),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.28),
+                  ),
                 ),
               ),
-            ),
-            Text(
-              'Player Tools',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 16),
-            _ToolSection(
-              title: 'Sleep Timer',
-              trailing:
-                  sleepTimer.isActive
-                      ? Text(_formatDuration(sleepTimer.timeLeft))
-                      : null,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final preset in _timerPresets)
+              Text(
+                'Player Tools',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 16),
+              _ToolSection(
+                title: 'Sleep Timer',
+                trailing:
+                    sleepTimer.isActive
+                        ? Text(_formatDuration(sleepTimer.timeLeft))
+                        : null,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in _timerPresets)
+                      ActionChip(
+                        label: Text(_timerLabel(preset)),
+                        onPressed:
+                            () => ref
+                                .read(sleepTimerProvider.notifier)
+                                .startTimer(preset),
+                      ),
                     ActionChip(
-                      label: Text(_timerLabel(preset)),
+                      avatar: const Icon(Icons.close_rounded, size: 18),
+                      label: const Text('Cancel'),
                       onPressed:
-                          () => ref
-                              .read(sleepTimerProvider.notifier)
-                              .startTimer(preset),
+                          sleepTimer.isActive
+                              ? ref
+                                  .read(sleepTimerProvider.notifier)
+                                  .cancelTimer
+                              : null,
                     ),
-                  ActionChip(
-                    avatar: const Icon(Icons.close_rounded, size: 18),
-                    label: const Text('Cancel'),
-                    onPressed:
-                        sleepTimer.isActive
-                            ? ref.read(sleepTimerProvider.notifier).cancelTimer
-                            : null,
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            _ToolSection(
-              title: 'Playback Speed',
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final speed in _speedPresets)
-                    ChoiceChip(
-                      label: Text('${speed.toStringAsFixed(2)}x'),
-                      selected: (settings.playbackSpeed - speed).abs() < 0.01,
-                      onSelected: (_) async {
-                        settingsNotifier.setPlaybackSpeed(speed);
-                        await effects.setSpeed(speed);
-                      },
-                    ),
-                ],
-              ),
-            ),
-            _ToolSection(
-              title: 'Queue Modes',
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: nowPlayingNotifier.toggleShuffle,
-                      icon: Icon(
-                        nowPlaying.isShuffled
-                            ? Icons.shuffle_on_rounded
-                            : Icons.shuffle_rounded,
+              _ToolSection(
+                title: 'Playback Speed',
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final speed in _speedPresets)
+                      ChoiceChip(
+                        label: Text('${speed.toStringAsFixed(2)}x'),
+                        selected: (settings.playbackSpeed - speed).abs() < 0.01,
+                        onSelected: (_) async {
+                          settingsNotifier.setPlaybackSpeed(speed);
+                          await effects.setSpeed(speed);
+                        },
                       ),
-                      label: Text(
-                        nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: nowPlayingNotifier.cycleRepeat,
-                      icon: Icon(_repeatIcon(nowPlaying.repeat)),
-                      label: Text(_repeatLabel(nowPlaying.repeat)),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            _ToolSection(
-              title: 'Audio Effects',
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () async {
-                            settingsNotifier.resetPlaybackEffects();
-                            await effects.setSpeed(1.0);
-                            await effects.setPitch(1.0);
-                          },
-                          icon: const Icon(Icons.restart_alt_rounded),
-                          label: const Text('Reset Speed/Pitch'),
+              _ToolSection(
+                title: 'Queue Modes',
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: nowPlayingNotifier.toggleShuffle,
+                        icon: Icon(
+                          nowPlaying.isShuffled
+                              ? Icons.shuffle_on_rounded
+                              : Icons.shuffle_rounded,
+                        ),
+                        label: Text(
+                          nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle',
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  SwitchListTile(
-                    value: settings.equalizerEnabled,
-                    onChanged:
-                        effects.isEqualizerSupported
-                            ? (enabled) async {
-                              settingsNotifier.toggleEqualizer(enabled);
-                              await effects.setEqualizerEnabled(enabled);
-                            }
-                            : null,
-                    title: const Text('Equalizer'),
-                    subtitle: Text(
-                      effects.isEqualizerSupported
-                          ? 'Use Android system audio effects.'
-                          : 'Unavailable on this device.',
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: nowPlayingNotifier.cycleRepeat,
+                        icon: Icon(_repeatIcon(nowPlaying.repeat)),
+                        label: Text(_repeatLabel(nowPlaying.repeat)),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              _ToolSection(
+                title: 'Audio Effects',
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              settingsNotifier.resetPlaybackEffects();
+                              await effects.setSpeed(1.0);
+                              await effects.setPitch(1.0);
+                            },
+                            icon: const Icon(Icons.restart_alt_rounded),
+                            label: const Text('Reset Speed/Pitch'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SwitchListTile(
+                      value: settings.equalizerEnabled,
+                      onChanged:
+                          effects.isEqualizerSupported
+                              ? (enabled) async {
+                                settingsNotifier.toggleEqualizer(enabled);
+                                await effects.setEqualizerEnabled(enabled);
+                              }
+                              : null,
+                      title: const Text('Equalizer'),
+                      subtitle: Text(
+                        effects.isEqualizerSupported
+                            ? 'Use Android system audio effects.'
+                            : 'Unavailable on this device.',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
