@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../data/repositories/lyrics_repository.dart';
 import '../../../providers/effects_provider.dart';
 import '../../../providers/settings_provider.dart';
+import '../../../providers/smart_downloads_provider.dart';
 import '../../../services/cache/youtube_cache_service.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -31,6 +33,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final effects = ref.watch(audioEffectsProvider);
     final cacheStats = ref.watch(youtubeCacheStatsProvider);
     final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
+    final smartDownloads = ref.watch(smartDownloadsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -47,6 +50,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 subtitle: const Text(
                   'Tint only the Now Playing screen from the current track artwork.',
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _SettingsSection(
+            title: 'Recap',
+            children: [
+              ListTile(
+                leading: const Icon(Icons.insights_rounded),
+                title: const Text('Your Octune Recap'),
+                subtitle: const Text(
+                  'See all-time minutes, top songs, artists, and source split.',
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/stats'),
               ),
             ],
           ),
@@ -239,18 +257,72 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 leading: const Icon(Icons.storage_rounded),
                 title: const Text('Cache limit'),
-                subtitle: const Text('Use the default 1 GB offline cache cap.'),
-                trailing: FilledButton.tonal(
-                  onPressed: () async {
-                    final service = await ref.read(
-                      youtubeCacheServiceProvider.future,
-                    );
-                    await service.setCacheLimitBytes(
-                      defaultYoutubeCacheLimitBytes,
-                    );
-                  },
-                  child: const Text('1 GB'),
+                subtitle: const Text('Choose how much storage Octune may use.'),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _CacheLimitButton(
+                      label: '250 MB',
+                      bytes: 250 * 1024 * 1024,
+                    ),
+                    _CacheLimitButton(
+                      label: '1 GB',
+                      bytes: defaultYoutubeCacheLimitBytes,
+                    ),
+                    _CacheLimitButton(
+                      label: '2 GB',
+                      bytes: 2 * 1024 * 1024 * 1024,
+                    ),
+                    _CacheLimitButton(
+                      label: '5 GB',
+                      bytes: 5 * 1024 * 1024 * 1024,
+                    ),
+                  ],
                 ),
+              ),
+              smartDownloads.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Loading smart download settings...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.error_outline_rounded),
+                      title: const Text('Smart Downloads unavailable'),
+                      subtitle: Text('$error'),
+                    ),
+                data:
+                    (settings) => Column(
+                      children: [
+                        SwitchListTile(
+                          value: settings.cacheFavorites,
+                          onChanged:
+                              ref
+                                  .read(smartDownloadsProvider.notifier)
+                                  .setCacheFavorites,
+                          title: const Text('Auto-cache favorites'),
+                          subtitle: const Text(
+                            'Download YouTube songs when you like them.',
+                          ),
+                        ),
+                        SwitchListTile(
+                          value: settings.cacheRecentlyPlayed,
+                          onChanged:
+                              ref
+                                  .read(smartDownloadsProvider.notifier)
+                                  .setCacheRecentlyPlayed,
+                          title: const Text('Auto-cache recently played'),
+                          subtitle: Text(
+                            'Keep the latest ${settings.recentLimit} YouTube plays ready offline.',
+                          ),
+                        ),
+                      ],
+                    ),
               ),
               ListTile(
                 leading: const Icon(Icons.cleaning_services_rounded),
@@ -361,6 +433,25 @@ class _SettingsSection extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CacheLimitButton extends ConsumerWidget {
+  const _CacheLimitButton({required this.label, required this.bytes});
+
+  final String label;
+  final int bytes;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return FilledButton.tonal(
+      onPressed: () async {
+        final service = await ref.read(youtubeCacheServiceProvider.future);
+        await service.setCacheLimitBytes(bytes);
+        ref.invalidate(youtubeCacheStatsProvider);
+      },
+      child: Text(label),
     );
   }
 }

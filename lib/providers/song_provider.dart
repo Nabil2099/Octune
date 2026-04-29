@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../data/models/song.dart';
 import '../data/repositories/song_repository.dart';
+import 'smart_downloads_provider.dart';
 
 part 'song_provider.g.dart';
 
@@ -46,6 +49,11 @@ class SongSyncNotifier extends _$SongSyncNotifier {
 
   Future<void> toggleFavorite(Song song) async {
     final repository = await ref.read(songRepositoryProvider.future);
-    await repository.toggleFavorite(song);
+    final isFavorite = await repository.toggleFavorite(song);
+    unawaited(
+      ref
+          .read(smartDownloadsProvider.notifier)
+          .cacheFavoriteIfNeeded(song, isFavorite),
+    );
   }
 }

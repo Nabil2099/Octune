@@ -265,7 +265,7 @@ final class SongSyncNotifierProvider
   }
 }
 
-String _$songSyncNotifierHash() => r'3217edc5feb6ce3d9c860c12c5f0584c9166dd98';
+String _$songSyncNotifierHash() => r'ac5ef36a4248a82135277c1ff8c8438cdf83e438';
 
 abstract class _$SongSyncNotifier extends $Notifier<AsyncValue<void>> {
   AsyncValue<void> build();

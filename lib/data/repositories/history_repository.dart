@@ -27,6 +27,78 @@ class ContinueListeningItem {
   }
 }
 
+class SongStat {
+  const SongStat({
+    required this.song,
+    required this.plays,
+    required this.listened,
+  });
+
+  final Song song;
+  final int plays;
+  final Duration listened;
+}
+
+class ArtistStat {
+  const ArtistStat({
+    required this.name,
+    required this.plays,
+    required this.listened,
+  });
+
+  final String name;
+  final int plays;
+  final Duration listened;
+}
+
+class SourceSplit {
+  const SourceSplit({
+    required this.localPlays,
+    required this.youtubePlays,
+    required this.localListened,
+    required this.youtubeListened,
+  });
+
+  final int localPlays;
+  final int youtubePlays;
+  final Duration localListened;
+  final Duration youtubeListened;
+
+  int get totalPlays => localPlays + youtubePlays;
+  Duration get totalListened => localListened + youtubeListened;
+}
+
+class ListeningStats {
+  const ListeningStats({
+    required this.totalPlays,
+    required this.totalListened,
+    required this.sourceSplit,
+    required this.topSongs,
+    required this.topArtists,
+  });
+
+  final int totalPlays;
+  final Duration totalListened;
+  final SourceSplit sourceSplit;
+  final List<SongStat> topSongs;
+  final List<ArtistStat> topArtists;
+
+  bool get isEmpty => totalPlays == 0;
+}
+
+class _SongAccumulator {
+  _SongAccumulator({required this.song});
+
+  final Song song;
+  int plays = 0;
+  Duration listened = Duration.zero;
+}
+
+class _ArtistAccumulator {
+  int plays = 0;
+  Duration listened = Duration.zero;
+}
+
 class HistoryRepository {
   const HistoryRepository();
 
@@ -190,6 +262,123 @@ class HistoryRepository {
     });
   }
 
+  Future<ListeningStats> allTimeStats({
+    int topSongLimit = 8,
+    int topArtistLimit = 8,
+  }) async {
+    final db = await AppDatabase.getInstance();
+    final records = await AppDatabase.historyStore.find(db);
+    final songsByKey = <String, _SongAccumulator>{};
+    final artistsByName = <String, _ArtistAccumulator>{};
+    var localPlays = 0;
+    var youtubePlays = 0;
+    var localListened = Duration.zero;
+    var youtubeListened = Duration.zero;
+
+    for (final record in records) {
+      final entry = HistoryEntity.fromMap(record.key, record.value);
+      final song = await _songFromHistory(db, entry);
+      if (song == null) continue;
+
+      final listened = _listenedDuration(entry, song);
+      if (song.isYoutube) {
+        youtubePlays += 1;
+        youtubeListened += listened;
+      } else {
+        localPlays += 1;
+        localListened += listened;
+      }
+
+      final songKey = song.youtubeId ?? song.id;
+      final songStat = songsByKey.putIfAbsent(
+        songKey,
+        () => _SongAccumulator(song: song),
+      );
+      songStat
+        ..plays += 1
+        ..listened += listened;
+
+      final artistName = song.artist.trim().isEmpty ? 'Unknown' : song.artist;
+      final artistStat = artistsByName.putIfAbsent(
+        artistName,
+        _ArtistAccumulator.new,
+      );
+      artistStat
+        ..plays += 1
+        ..listened += listened;
+    }
+
+    final topSongs =
+        songsByKey.values
+            .map(
+              (stat) => SongStat(
+                song: stat.song,
+                plays: stat.plays,
+                listened: stat.listened,
+              ),
+            )
+            .toList()
+          ..sort(_compareSongStats);
+    final topArtists =
+        artistsByName.entries
+            .map(
+              (entry) => ArtistStat(
+                name: entry.key,
+                plays: entry.value.plays,
+                listened: entry.value.listened,
+              ),
+            )
+            .toList()
+          ..sort(_compareArtistStats);
+
+    final sourceSplit = SourceSplit(
+      localPlays: localPlays,
+      youtubePlays: youtubePlays,
+      localListened: localListened,
+      youtubeListened: youtubeListened,
+    );
+
+    return ListeningStats(
+      totalPlays: sourceSplit.totalPlays,
+      totalListened: sourceSplit.totalListened,
+      sourceSplit: sourceSplit,
+      topSongs: topSongs.take(topSongLimit).toList(),
+      topArtists: topArtists.take(topArtistLimit).toList(),
+    );
+  }
+
+  Future<List<Song>> recentYoutubeSongs({int limit = 20}) async {
+    final db = await AppDatabase.getInstance();
+    final records = await AppDatabase.historyStore.find(
+      db,
+      finder: Finder(sortOrders: [SortOrder('playedAt', false)]),
+    );
+    final results = <Song>[];
+    final seenIds = <String>{};
+
+    for (final record in records) {
+      if (results.length >= limit) break;
+      final entry = HistoryEntity.fromMap(record.key, record.value);
+      final youtubeId = entry.youtubeId;
+      if (youtubeId == null || seenIds.contains(youtubeId)) continue;
+      seenIds.add(youtubeId);
+      results.add(
+        Song(
+          id: youtubeId,
+          title: entry.title ?? 'Unknown title',
+          artist: entry.artist ?? 'Unknown artist',
+          album: 'YouTube Music',
+          duration: Duration(milliseconds: entry.duration ?? 0),
+          source: SongSource.youtube,
+          youtubeId: youtubeId,
+          thumbnailUrl: entry.thumbnailUrl,
+        ),
+      );
+    }
+
+    return results;
+  }
+
   Future<RecordSnapshot<int, Map<String, Object?>>?> _latestRecordForSong(
     Transaction txn,
     Song song,
@@ -248,6 +437,27 @@ class HistoryRepository {
     } else {
       item.localSongId = int.tryParse(song.id);
     }
+  }
+
+  Duration _listenedDuration(HistoryEntity entry, Song song) {
+    final position = entry.lastPositionMs ?? 0;
+    if (position > 0) return Duration(milliseconds: position);
+
+    final duration = entry.duration ?? song.duration.inMilliseconds;
+    if (duration <= 0) return Duration.zero;
+    return Duration(milliseconds: duration);
+  }
+
+  int _compareSongStats(SongStat a, SongStat b) {
+    final plays = b.plays.compareTo(a.plays);
+    if (plays != 0) return plays;
+    return b.listened.compareTo(a.listened);
+  }
+
+  int _compareArtistStats(ArtistStat a, ArtistStat b) {
+    final plays = b.plays.compareTo(a.plays);
+    if (plays != 0) return plays;
+    return b.listened.compareTo(a.listened);
   }
 }
 

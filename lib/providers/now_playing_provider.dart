@@ -8,6 +8,7 @@ import '../data/repositories/mixtape_feedback_repository.dart';
 import '../data/repositories/history_repository.dart';
 import '../data/models/song.dart';
 import 'audio_provider.dart';
+import 'smart_downloads_provider.dart';
 
 part 'now_playing_provider.g.dart';
 
@@ -203,6 +204,11 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
           final isNewSong = state.song?.id != song.id;
           if (isNewSong) {
             unawaited(_recordMixtapeEarlyExitIfNeeded(nextSongId: song.id));
+            unawaited(
+              ref
+                  .read(smartDownloadsProvider.notifier)
+                  .cacheRecentlyPlayedIfNeeded(song),
+            );
           }
 
           state = state.copyWith(
@@ -238,6 +244,11 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       );
       final historyRepo = ref.read(historyRepositoryProvider);
       await historyRepo.recordPlay(song);
+      unawaited(
+        ref
+            .read(smartDownloadsProvider.notifier)
+            .cacheRecentlyPlayedIfNeeded(song),
+      );
     } catch (e) {
       _showPlaybackError('Could not play "${song.title}".');
       final player = ref.read(audioPlayerProvider);

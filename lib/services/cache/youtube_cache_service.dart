@@ -40,6 +40,20 @@ class YoutubeCacheService {
   Future<void> queueDownload(Song song) async {
     if (kIsWeb || !song.isYoutube) return;
     final youtubeId = song.youtubeId ?? song.id;
+    final existing = await _songRepository.findYoutubeById(youtubeId);
+    if (existing != null) {
+      if (existing.cacheStatus == SongCacheStatus.queued ||
+          existing.cacheStatus == SongCacheStatus.downloading) {
+        return;
+      }
+      final cachedPath = existing.cachedAudioPath;
+      if (existing.cacheStatus == SongCacheStatus.cached &&
+          cachedPath != null) {
+        final file = File(cachedPath);
+        if (await file.exists()) return;
+      }
+    }
+
     await _songRepository.updateCacheMetadata(
       song,
       cachedAudioPath: null,

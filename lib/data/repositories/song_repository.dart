@@ -166,19 +166,19 @@ class SongRepository {
     await AppDatabase.playlistsStore.add(txn, entity.toMap());
   }
 
-  Future<void> toggleFavorite(Song song) async {
+  Future<bool> toggleFavorite(Song song) async {
     final entityId = song.isLocal ? int.tryParse(song.id) : null;
 
-    await _db.transaction((txn) async {
+    return _db.transaction((txn) async {
       if (entityId != null) {
         final record = _songsStore.record(entityId);
         final raw = await record.get(txn);
-        if (raw == null) return;
+        if (raw == null) return false;
 
         final entity = SongEntity.fromMap(entityId, raw)
           ..isFavorite = !(raw['isFavorite'] as bool? ?? false);
         await record.put(txn, entity.toMap());
-        return;
+        return entity.isFavorite;
       }
 
       final youtubeId = song.youtubeId ?? song.id;
@@ -192,13 +192,13 @@ class SongRepository {
             existing.value['isFavorite'] as bool? ?? false;
         if (currentlyFavorite) {
           await _songsStore.record(existing.key).delete(txn);
-          return;
+          return false;
         }
 
         final entity = SongEntity.fromMap(existing.key, existing.value)
           ..isFavorite = true;
         await _songsStore.record(existing.key).put(txn, entity.toMap());
-        return;
+        return true;
       }
 
       final entity = SongEntity(
@@ -217,6 +217,7 @@ class SongRepository {
         lastVerifiedAt: song.lastVerifiedAt,
       );
       await _songsStore.add(txn, entity.toMap());
+      return true;
     });
   }
 

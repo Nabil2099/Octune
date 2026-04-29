@@ -11,81 +11,12 @@ import '../../providers/song_provider.dart';
 import 'album_art_widget.dart';
 import 'lyrics_view.dart';
 import 'player_controls.dart';
+import 'player_tools_sheet.dart';
 import 'queue_panel.dart';
 import 'track_radio_sheet.dart';
 
-import '../../providers/sleep_timer_provider.dart';
-
 class FullPlayerSheet extends ConsumerWidget {
   const FullPlayerSheet({super.key});
-
-  void _showSleepTimerDialog(BuildContext context, WidgetRef ref) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Padding(
-                padding: EdgeInsets.all(16.0),
-                child: Text(
-                  'Sleep Timer',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ),
-              ListTile(
-                title: const Text('15 Minutes'),
-                onTap: () {
-                  ref
-                      .read(sleepTimerProvider.notifier)
-                      .startTimer(const Duration(minutes: 15));
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('30 Minutes'),
-                onTap: () {
-                  ref
-                      .read(sleepTimerProvider.notifier)
-                      .startTimer(const Duration(minutes: 30));
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('45 Minutes'),
-                onTap: () {
-                  ref
-                      .read(sleepTimerProvider.notifier)
-                      .startTimer(const Duration(minutes: 45));
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text('1 Hour'),
-                onTap: () {
-                  ref
-                      .read(sleepTimerProvider.notifier)
-                      .startTimer(const Duration(hours: 1));
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                title: const Text(
-                  'Cancel Timer',
-                  style: TextStyle(color: Colors.red),
-                ),
-                onTap: () {
-                  ref.read(sleepTimerProvider.notifier).cancelTimer();
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -162,21 +93,15 @@ class FullPlayerSheet extends ConsumerWidget {
                             : null,
                   ),
                   const SizedBox(width: 12),
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final sleepTimer = ref.watch(sleepTimerProvider);
-                      return IconButton.filledTonal(
-                        icon: Icon(
-                          sleepTimer.isActive
-                              ? Icons.timer
-                              : Icons.timer_outlined,
-                        ),
-                        color:
-                            sleepTimer.isActive
-                                ? Theme.of(context).colorScheme.primary
-                                : null,
-                        tooltip: 'Sleep timer',
-                        onPressed: () => _showSleepTimerDialog(context, ref),
+                  IconButton.filledTonal(
+                    icon: const Icon(Icons.tune_rounded),
+                    tooltip: 'Player tools',
+                    onPressed: () {
+                      showModalBottomSheet<void>(
+                        context: context,
+                        showDragHandle: false,
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        builder: (_) => const PlayerToolsSheet(),
                       );
                     },
                   ),

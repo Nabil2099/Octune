@@ -31,7 +31,9 @@ class OctunNavBar extends StatelessWidget {
       return 1;
     }
     if (location.startsWith('/search')) return 2;
-    if (location.startsWith('/settings')) return 3;
+    if (location.startsWith('/settings') || location.startsWith('/stats')) {
+      return 3;
+    }
     return 0;
   }
 

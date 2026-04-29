@@ -1,0 +1,239 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../providers/effects_provider.dart';
+import '../../providers/now_playing_provider.dart';
+import '../../providers/settings_provider.dart';
+import '../../providers/sleep_timer_provider.dart';
+
+class PlayerToolsSheet extends ConsumerWidget {
+  const PlayerToolsSheet({super.key});
+
+  static const _speedPresets = [0.75, 1.0, 1.25, 1.5, 2.0];
+  static const _timerPresets = [
+    Duration(minutes: 15),
+    Duration(minutes: 30),
+    Duration(minutes: 45),
+    Duration(hours: 1),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(appSettingsProvider);
+    final settingsNotifier = ref.read(appSettingsProvider.notifier);
+    final effects = ref.watch(audioEffectsProvider);
+    final sleepTimer = ref.watch(sleepTimerProvider);
+    final nowPlaying = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (isShuffled: state.isShuffled, repeat: state.repeat),
+      ),
+    );
+    final nowPlayingNotifier = ref.read(nowPlayingProvider.notifier);
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.28),
+                ),
+              ),
+            ),
+            Text(
+              'Player Tools',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 16),
+            _ToolSection(
+              title: 'Sleep Timer',
+              trailing:
+                  sleepTimer.isActive
+                      ? Text(_formatDuration(sleepTimer.timeLeft))
+                      : null,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in _timerPresets)
+                    ActionChip(
+                      label: Text(_timerLabel(preset)),
+                      onPressed:
+                          () => ref
+                              .read(sleepTimerProvider.notifier)
+                              .startTimer(preset),
+                    ),
+                  ActionChip(
+                    avatar: const Icon(Icons.close_rounded, size: 18),
+                    label: const Text('Cancel'),
+                    onPressed:
+                        sleepTimer.isActive
+                            ? ref.read(sleepTimerProvider.notifier).cancelTimer
+                            : null,
+                  ),
+                ],
+              ),
+            ),
+            _ToolSection(
+              title: 'Playback Speed',
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final speed in _speedPresets)
+                    ChoiceChip(
+                      label: Text('${speed.toStringAsFixed(2)}x'),
+                      selected: (settings.playbackSpeed - speed).abs() < 0.01,
+                      onSelected: (_) async {
+                        settingsNotifier.setPlaybackSpeed(speed);
+                        await effects.setSpeed(speed);
+                      },
+                    ),
+                ],
+              ),
+            ),
+            _ToolSection(
+              title: 'Queue Modes',
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: nowPlayingNotifier.toggleShuffle,
+                      icon: Icon(
+                        nowPlaying.isShuffled
+                            ? Icons.shuffle_on_rounded
+                            : Icons.shuffle_rounded,
+                      ),
+                      label: Text(
+                        nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: nowPlayingNotifier.cycleRepeat,
+                      icon: Icon(_repeatIcon(nowPlaying.repeat)),
+                      label: Text(_repeatLabel(nowPlaying.repeat)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _ToolSection(
+              title: 'Audio Effects',
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            settingsNotifier.resetPlaybackEffects();
+                            await effects.setSpeed(1.0);
+                            await effects.setPitch(1.0);
+                          },
+                          icon: const Icon(Icons.restart_alt_rounded),
+                          label: const Text('Reset Speed/Pitch'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    value: settings.equalizerEnabled,
+                    onChanged:
+                        effects.isEqualizerSupported
+                            ? (enabled) async {
+                              settingsNotifier.toggleEqualizer(enabled);
+                              await effects.setEqualizerEnabled(enabled);
+                            }
+                            : null,
+                    title: const Text('Equalizer'),
+                    subtitle: Text(
+                      effects.isEqualizerSupported
+                          ? 'Use Android system audio effects.'
+                          : 'Unavailable on this device.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _timerLabel(Duration duration) {
+    if (duration.inHours >= 1) return '${duration.inHours} hr';
+    return '${duration.inMinutes} min';
+  }
+
+  static String _formatDuration(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  static IconData _repeatIcon(PlayerRepeatMode mode) {
+    return switch (mode) {
+      PlayerRepeatMode.off => Icons.repeat_rounded,
+      PlayerRepeatMode.one => Icons.repeat_one_rounded,
+      PlayerRepeatMode.all => Icons.repeat_on_rounded,
+    };
+  }
+
+  static String _repeatLabel(PlayerRepeatMode mode) {
+    return switch (mode) {
+      PlayerRepeatMode.off => 'Repeat',
+      PlayerRepeatMode.one => 'Repeat One',
+      PlayerRepeatMode.all => 'Repeat All',
+    };
+  }
+}
+
+class _ToolSection extends StatelessWidget {
+  const _ToolSection({required this.title, required this.child, this.trailing});
+
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              if (trailing != null) trailing!,
+            ],
+          ),
+          const SizedBox(height: 8),
+          child,
+        ],
+      ),
+    );
+  }
+}
