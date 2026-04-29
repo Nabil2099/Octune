@@ -6,6 +6,7 @@ import '../../data/models/song.dart';
 import '../../providers/queue_provider.dart';
 import '../../providers/audio_provider.dart';
 import '../../providers/now_playing_provider.dart';
+import 'track_radio_sheet.dart';
 
 class QueuePanel extends ConsumerWidget {
   const QueuePanel({super.key, this.expanded = false});
@@ -188,6 +189,25 @@ class _ExpandedQueuePanel extends ConsumerWidget {
             label: Text(nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle'),
           ),
         ),
+        if (nowPlaying.song?.isYoutube ?? false) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  backgroundColor: Theme.of(context).colorScheme.surface,
+                  builder: (_) => TrackRadioSheet(song: nowPlaying.song!),
+                );
+              },
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: const Text('Extend queue with similar songs'),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         Expanded(
           child: _QueueList(

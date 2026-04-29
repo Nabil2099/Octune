@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:octune/data/local/database/history_entity.dart';
 import 'package:octune/data/local/database/song_entity.dart';
+import 'package:octune/data/models/discovery.dart';
 import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/song.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
@@ -86,6 +87,38 @@ void main() {
     expect(stale.isStale, isTrue);
     expect(fresh.hasLyrics, isTrue);
     expect(stale.hasLyrics, isFalse);
+  });
+
+  test('Discovery modes round-trip backend values', () {
+    expect(DiscoveryMode.freshFinds.apiValue, 'fresh_finds');
+    expect(DiscoveryMode.deepCuts.label, 'Deep Cuts');
+    expect(DiscoveryMode.fromApi('same_vibe'), DiscoveryMode.sameVibe);
+    expect(DiscoveryMode.fromApi('unknown'), DiscoveryMode.mixtape);
+  });
+
+  test('Discovery response flattens section songs', () {
+    const song = Song(
+      id: 'yt',
+      title: 'Song',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'yt',
+    );
+    const response = DiscoveryResponse(
+      model: 'test',
+      mode: DiscoveryMode.mixtape,
+      sections: [
+        DiscoverySection(
+          id: 'same_vibe',
+          title: 'Same Vibe',
+          items: [DiscoveryItem(song: song, score: 0.9, reason: 'match')],
+        ),
+      ],
+    );
+
+    expect(response.allSongs, [song]);
   });
 
   testWidgets('LyricsView shows disabled state without fetching lyrics', (

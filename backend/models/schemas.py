@@ -115,6 +115,15 @@ class MixtapeRequest(BaseModel):
     limit: int = 12
 
 
+class DiscoveryRequest(BaseModel):
+    mode: str = "mixtape"
+    seeds: list[RecommendationSong]
+    feedback: list[RecommendationFeedback] = []
+    exclude_ids: list[str] = []
+    limit: int = 12
+    filters: dict[str, str | bool | int | float] = {}
+
+
 class RecommendationItem(BaseModel):
     song: RecommendationSong
     score: float
@@ -124,6 +133,27 @@ class RecommendationItem(BaseModel):
 class RecommendationResponse(BaseModel):
     model: str
     recommendations: list[RecommendationItem]
+
+
+class DiscoveryItem(BaseModel):
+    song: RecommendationSong
+    score: float
+    reason: str
+    source_seed_id: str | None = None
+    badges: list[str] = []
+
+
+class DiscoverySection(BaseModel):
+    id: str
+    title: str
+    subtitle: str | None = None
+    items: list[DiscoveryItem] = []
+
+
+class DiscoveryResponse(BaseModel):
+    model: str
+    mode: str
+    sections: list[DiscoverySection] = []
 
 
 # ── Error ─────────────────────────────────────────────────────────────

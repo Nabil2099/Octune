@@ -12,6 +12,7 @@ import 'album_art_widget.dart';
 import 'lyrics_view.dart';
 import 'player_controls.dart';
 import 'queue_panel.dart';
+import 'track_radio_sheet.dart';
 
 import '../../providers/sleep_timer_provider.dart';
 
@@ -139,6 +140,24 @@ class FullPlayerSheet extends ConsumerWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
+                  IconButton.filledTonal(
+                    icon: const Icon(Icons.auto_awesome_rounded),
+                    tooltip: 'More like this',
+                    onPressed:
+                        song.isYoutube
+                            ? () {
+                              showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                useSafeArea: true,
+                                backgroundColor:
+                                    Theme.of(context).colorScheme.surface,
+                                builder: (_) => TrackRadioSheet(song: song),
+                              );
+                            }
+                            : null,
+                  ),
+                  const SizedBox(width: 12),
                   Consumer(
                     builder: (context, ref, _) {
                       final sleepTimer = ref.watch(sleepTimerProvider);

@@ -7,6 +7,7 @@ import math
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha1
 
@@ -14,6 +15,10 @@ from fastembed import TextEmbedding
 import numpy as np
 
 from models.schemas import (
+    DiscoveryItem,
+    DiscoveryRequest,
+    DiscoveryResponse,
+    DiscoverySection,
     MixtapeRequest,
     RecommendationFeedback,
     RecommendationItem,
@@ -29,6 +34,16 @@ MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 _MIXTAPE_CACHE_TTL_SECONDS = 10 * 60
 _MIXTAPE_CACHE_MAX = 64
 _MIXTAPE_CACHE: OrderedDict[str, tuple[float, RecommendationResponse]] = OrderedDict()
+_DISCOVERY_CACHE: OrderedDict[str, tuple[float, DiscoveryResponse]] = OrderedDict()
+
+DISCOVERY_MODES = {"mixtape", "fresh_finds", "deep_cuts", "same_vibe", "track_radio"}
+
+
+@dataclass(slots=True)
+class _DiscoveredCandidate:
+    song: RecommendationSong
+    source_seed_id: str
+    depth: int = 1
 
 
 @lru_cache(maxsize=1)
@@ -149,6 +164,352 @@ def create_mixtape(request: MixtapeRequest) -> RecommendationResponse:
     )
     _mixtape_cache_put(cache_key, response)
     return response
+
+
+def create_discovery(request: DiscoveryRequest) -> DiscoveryResponse:
+    """Create structured YouTube discovery sections from recent seeds or a track."""
+    mode = request.mode if request.mode in DISCOVERY_MODES else "mixtape"
+    seeds = [
+        song
+        for song in _dedupe(request.seeds)
+        if song.source == "youtube" and (song.youtube_id or song.id)
+    ][: 1 if mode == "track_radio" else 5]
+    if not seeds:
+        return DiscoveryResponse(model=MODEL_NAME, mode=mode, sections=[])
+
+    feedback_by_id = {
+        feedback.youtube_id: feedback
+        for feedback in request.feedback
+        if feedback.youtube_id
+    }
+    exclude_ids = set(request.exclude_ids)
+    exclude_ids.update(song.youtube_id or song.id for song in seeds)
+
+    cache_key = _discovery_cache_key(request, seeds, mode)
+    cached = _discovery_cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    candidates = _discover_candidates(
+        seeds=seeds,
+        mode=mode,
+        exclude_ids=exclude_ids,
+        feedback_by_id=feedback_by_id,
+    )
+    if not candidates:
+        response = DiscoveryResponse(model=MODEL_NAME, mode=mode, sections=[])
+        _discovery_cache_put(cache_key, response)
+        return response
+
+    scored = _score_discovery_candidates(
+        candidates=candidates,
+        seeds=seeds,
+        feedback_by_id=feedback_by_id,
+        mode=mode,
+        limit=max(6, min(request.limit, 36)),
+    )
+    sections = _discovery_sections(scored, mode, request.limit)
+    response = DiscoveryResponse(model=MODEL_NAME, mode=mode, sections=sections)
+    _discovery_cache_put(cache_key, response)
+    return response
+
+
+def _discover_candidates(
+    *,
+    seeds: list[RecommendationSong],
+    mode: str,
+    exclude_ids: set[str],
+    feedback_by_id: dict[str, RecommendationFeedback],
+) -> list[_DiscoveredCandidate]:
+    candidate_limit = 35 if mode in {"fresh_finds", "deep_cuts"} else 25
+    second_hop = mode in {"fresh_finds", "deep_cuts"}
+    seen = set(exclude_ids)
+    skipped_ids = {
+        item.youtube_id
+        for item in feedback_by_id.values()
+        if item.skipped_count >= 3 and not item.liked
+    }
+    discovered: list[_DiscoveredCandidate] = []
+
+    with ThreadPoolExecutor(max_workers=min(5, len(seeds))) as executor:
+        futures = {
+            executor.submit(get_related_tracks, seed.youtube_id or seed.id, candidate_limit): seed
+            for seed in seeds
+        }
+        for future in as_completed(futures):
+            seed = futures[future]
+            seed_id = seed.youtube_id or seed.id
+            try:
+                related_tracks = future.result()
+            except Exception:
+                logger.warning("Could not discover tracks for seed %s", seed_id)
+                continue
+
+            for related in related_tracks:
+                if related.id in seen or related.id in skipped_ids:
+                    continue
+                seen.add(related.id)
+                discovered.append(
+                    _DiscoveredCandidate(
+                        song=_track_to_recommendation(related),
+                        source_seed_id=seed_id,
+                        depth=1,
+                    )
+                )
+
+    if second_hop and discovered:
+        hop_seeds = discovered[: min(8, len(discovered))]
+        with ThreadPoolExecutor(max_workers=min(4, len(hop_seeds))) as executor:
+            futures = {
+                executor.submit(get_related_tracks, item.song.youtube_id or item.song.id, 12): item
+                for item in hop_seeds
+            }
+            for future in as_completed(futures):
+                parent = futures[future]
+                try:
+                    related_tracks = future.result()
+                except Exception:
+                    continue
+                for related in related_tracks:
+                    if related.id in seen or related.id in skipped_ids:
+                        continue
+                    seen.add(related.id)
+                    discovered.append(
+                        _DiscoveredCandidate(
+                            song=_track_to_recommendation(related),
+                            source_seed_id=parent.source_seed_id,
+                            depth=2,
+                        )
+                    )
+
+    return discovered
+
+
+def _track_to_recommendation(track) -> RecommendationSong:
+    return RecommendationSong(
+        id=track.id,
+        title=track.title,
+        artist=track.artist,
+        album="YouTube",
+        duration_ms=_duration_to_ms(track.duration),
+        source="youtube",
+        youtube_id=track.id,
+        thumbnail_url=track.thumbnail,
+    )
+
+
+def _score_discovery_candidates(
+    *,
+    candidates: list[_DiscoveredCandidate],
+    seeds: list[RecommendationSong],
+    feedback_by_id: dict[str, RecommendationFeedback],
+    mode: str,
+    limit: int,
+) -> list[DiscoveryItem]:
+    candidate_songs = [candidate.song for candidate in candidates]
+    candidate_vectors = _encode([_song_text(song) for song in candidate_songs])
+    profile_vectors = _encode([_song_text(song) for song in seeds])
+    profile_weights = np.array(
+        [_profile_weight(song, index) for index, song in enumerate(seeds)],
+        dtype=np.float32,
+    )
+    profile_vector = (
+        candidate_vectors.mean(axis=0)
+        if len(profile_vectors) == 0 or float(profile_weights.sum()) == 0
+        else np.average(profile_vectors, axis=0, weights=profile_weights)
+    )
+
+    seed_artists = {_norm(song.artist) for song in seeds if _norm(song.artist)}
+    scored: list[DiscoveryItem] = []
+    for index, candidate in enumerate(candidates):
+        song = candidate.song
+        semantic_score = _cosine(profile_vector, candidate_vectors[index])
+        feedback_score = _feedback_score(song, feedback_by_id)
+        novelty_score = _novelty_score(song, seed_artists, candidate.depth, mode)
+        mode_score = _mode_score(song, semantic_score, candidate.depth, mode)
+        total = semantic_score + feedback_score + novelty_score + mode_score
+        badges = _discovery_badges(
+            song=song,
+            semantic_score=semantic_score,
+            feedback_score=feedback_score,
+            novelty_score=novelty_score,
+            depth=candidate.depth,
+            mode=mode,
+        )
+        scored.append(
+            DiscoveryItem(
+                song=song,
+                score=round(float(total), 4),
+                reason=_discovery_reason(mode, semantic_score, feedback_score, candidate.depth),
+                source_seed_id=candidate.source_seed_id,
+                badges=badges,
+            )
+        )
+
+    scored.sort(key=lambda item: item.score, reverse=True)
+    return _diversify_discovery(scored, limit)
+
+
+def _novelty_score(
+    song: RecommendationSong,
+    seed_artists: set[str],
+    depth: int,
+    mode: str,
+) -> float:
+    artist = _norm(song.artist)
+    score = 0.0
+    if artist and artist not in seed_artists:
+        score += 0.12
+    if depth > 1:
+        score += 0.12 if mode in {"fresh_finds", "deep_cuts"} else 0.04
+    return score
+
+
+def _mode_score(
+    song: RecommendationSong,
+    semantic_score: float,
+    depth: int,
+    mode: str,
+) -> float:
+    if mode == "same_vibe":
+        return semantic_score * 0.28
+    if mode == "fresh_finds":
+        return 0.10 if depth > 1 else 0.04
+    if mode == "deep_cuts":
+        duration_bonus = 0.03 if song.duration_ms == 0 or song.duration_ms > 150_000 else 0.0
+        return (0.14 if depth > 1 else 0.02) + duration_bonus
+    if mode == "track_radio":
+        return semantic_score * 0.18
+    return 0.04
+
+
+def _discovery_badges(
+    *,
+    song: RecommendationSong,
+    semantic_score: float,
+    feedback_score: float,
+    novelty_score: float,
+    depth: int,
+    mode: str,
+) -> list[str]:
+    badges: list[str] = []
+    if mode == "fresh_finds" or novelty_score >= 0.18:
+        badges.append("fresh")
+    if semantic_score >= 0.55 or mode in {"same_vibe", "track_radio"}:
+        badges.append("same vibe")
+    if depth > 1:
+        badges.append("deep cut")
+    if feedback_score >= 0.12:
+        badges.append("liked signal")
+    if song.artist:
+        badges.append("artist trail")
+    return badges[:3]
+
+
+def _discovery_reason(
+    mode: str,
+    semantic_score: float,
+    feedback_score: float,
+    depth: int,
+) -> str:
+    if feedback_score >= 0.12:
+        return "boosted by your Mixtape likes"
+    if feedback_score <= -0.12:
+        return "steering away from skipped tracks"
+    if mode == "fresh_finds":
+        return "new branch from your recent YouTube vibe"
+    if mode == "deep_cuts" and depth > 1:
+        return "deeper YouTube trail from your seeds"
+    if mode == "track_radio":
+        return "radio match for the current song"
+    if semantic_score >= 0.55:
+        return "strong same-vibe match"
+    return "discovered from your listening trail"
+
+
+def _diversify_discovery(
+    scored: list[DiscoveryItem],
+    limit: int,
+) -> list[DiscoveryItem]:
+    remaining = scored[:]
+    selected: list[DiscoveryItem] = []
+    artist_counts: dict[str, int] = {}
+    seed_counts: dict[str, int] = {}
+
+    while remaining and len(selected) < limit:
+        best_index = 0
+        best_adjusted = -999.0
+        for index, item in enumerate(remaining):
+            artist = _norm(item.song.artist)
+            seed = item.source_seed_id or ""
+            artist_count = artist_counts.get(artist, 0) if artist else 0
+            seed_count = seed_counts.get(seed, 0) if seed else 0
+            early_penalty = 0.10 if artist_count and len(selected) < 8 else 0.0
+            adjusted = item.score - artist_count * 0.18 - seed_count * 0.05 - early_penalty
+            if adjusted > best_adjusted:
+                best_adjusted = adjusted
+                best_index = index
+
+        item = remaining.pop(best_index)
+        item.score = round(float(best_adjusted), 4)
+        selected.append(item)
+        artist = _norm(item.song.artist)
+        seed = item.source_seed_id or ""
+        if artist:
+            artist_counts[artist] = artist_counts.get(artist, 0) + 1
+        if seed:
+            seed_counts[seed] = seed_counts.get(seed, 0) + 1
+
+    return selected
+
+
+def _discovery_sections(
+    items: list[DiscoveryItem],
+    mode: str,
+    limit: int,
+) -> list[DiscoverySection]:
+    if not items:
+        return []
+    section_limit = max(1, min(limit, 24))
+    titles = {
+        "mixtape": ("For Your Current Vibe", "A balanced mix from your latest YouTube plays."),
+        "fresh_finds": ("Fresh Finds", "New branches beyond the obvious related tracks."),
+        "deep_cuts": ("Deep Cuts", "Second-hop discoveries with room to surprise you."),
+        "same_vibe": ("Same Vibe", "Closest matches to your recent sound."),
+        "track_radio": ("More Like This", "A radio trail from the song playing now."),
+    }
+    title, subtitle = titles.get(mode, titles["mixtape"])
+    sections = [
+        DiscoverySection(
+            id=mode,
+            title=title,
+            subtitle=subtitle,
+            items=items[:section_limit],
+        )
+    ]
+
+    if mode == "mixtape":
+        fresh = [item for item in items if "fresh" in item.badges][: min(8, section_limit)]
+        same = [item for item in items if "same vibe" in item.badges][: min(8, section_limit)]
+        if fresh:
+            sections.append(
+                DiscoverySection(
+                    id="fresh_finds",
+                    title="Fresh Finds",
+                    subtitle="Artists and trails just outside the center.",
+                    items=fresh,
+                )
+            )
+        if same:
+            sections.append(
+                DiscoverySection(
+                    id="same_vibe",
+                    title="Same Vibe",
+                    subtitle="Closest matches from the same listening pocket.",
+                    items=same,
+                )
+            )
+    return sections
 
 
 def _rank_mixtape_candidates(
@@ -321,6 +682,43 @@ def _mixtape_cache_put(key: str, response: RecommendationResponse) -> None:
     _MIXTAPE_CACHE.move_to_end(key)
     while len(_MIXTAPE_CACHE) > _MIXTAPE_CACHE_MAX:
         _MIXTAPE_CACHE.popitem(last=False)
+
+
+def _discovery_cache_key(
+    request: DiscoveryRequest,
+    seeds: list[RecommendationSong],
+    mode: str,
+) -> str:
+    seed_key = "|".join(song.youtube_id or song.id for song in seeds)
+    feedback_key = "|".join(
+        f"{item.youtube_id}:{int(item.liked)}:{item.skipped_count}"
+        for item in sorted(request.feedback, key=lambda entry: entry.youtube_id)
+    )
+    exclude_key = "|".join(sorted(request.exclude_ids))
+    filters_key = "|".join(f"{key}={value}" for key, value in sorted(request.filters.items()))
+    digest = sha1(f"{feedback_key}:{exclude_key}:{filters_key}".encode("utf-8")).hexdigest()
+    return f"{mode}:{seed_key}:{request.limit}:{digest}"
+
+
+def _discovery_cache_get(key: str) -> DiscoveryResponse | None:
+    cached = _DISCOVERY_CACHE.get(key)
+    if cached is None:
+        return None
+
+    created_at, response = cached
+    if time.monotonic() - created_at > _MIXTAPE_CACHE_TTL_SECONDS:
+        _DISCOVERY_CACHE.pop(key, None)
+        return None
+
+    _DISCOVERY_CACHE.move_to_end(key)
+    return response
+
+
+def _discovery_cache_put(key: str, response: DiscoveryResponse) -> None:
+    _DISCOVERY_CACHE[key] = (time.monotonic(), response)
+    _DISCOVERY_CACHE.move_to_end(key)
+    while len(_DISCOVERY_CACHE) > _MIXTAPE_CACHE_MAX:
+        _DISCOVERY_CACHE.popitem(last=False)
 
 
 def _dedupe(songs: list[RecommendationSong]) -> list[RecommendationSong]:

@@ -18,6 +18,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
 from models.schemas import (
+    DiscoveryRequest,
+    DiscoveryResponse,
     ErrorResponse,
     LyricsResponse,
     MixtapeRequest,
@@ -30,9 +32,10 @@ from models.schemas import (
 )
 from services.lyrics_service import get_lyrics
 from services.music_service import get_playlist, get_track, search_songs
-from services.recommendation_service import create_mixtape, recommend_music
+from services.recommendation_service import create_discovery, create_mixtape, recommend_music
 from services.stream_service import stream_service
 from config import (
+    DISCOVERY_TIMEOUT_SECONDS,
     MIXTAPE_TIMEOUT_SECONDS,
     LYRICS_TIMEOUT_SECONDS,
     PLAYLIST_TIMEOUT_SECONDS,
@@ -377,4 +380,26 @@ async def mixtape(payload: MixtapeRequest):
         raise
     except Exception as exc:
         logger.exception("Mixtape generation failed")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post(
+    "/discovery",
+    response_model=DiscoveryResponse,
+    responses={500: {"model": ErrorResponse}},
+    tags=["music"],
+    summary="Create structured YouTube discovery sections",
+)
+async def discovery(payload: DiscoveryRequest):
+    """Discovers deeper YouTube recommendations for dashboards and track radio."""
+    try:
+        return await _run_blocking(
+            create_discovery,
+            payload,
+            timeout=DISCOVERY_TIMEOUT_SECONDS,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Discovery generation failed")
         raise HTTPException(status_code=500, detail=str(exc)) from exc

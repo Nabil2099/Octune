@@ -93,6 +93,26 @@ class MixtapeFeedbackRepository {
     await record.put(db, entity.toMap());
   }
 
+  Future<void> markNotInterested(Song song) async {
+    final youtubeId = song.youtubeId ?? song.id;
+    final db = await AppDatabase.getInstance();
+    final record = AppDatabase.mixtapeFeedbackStore.record(youtubeId);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existing = await record.get(db);
+    final entity =
+        existing == null
+              ? _fresh(song, now)
+              : MixtapeFeedbackEntity.fromMap(youtubeId, existing)
+          ..title = song.title
+          ..artist = song.artist
+          ..album = song.album
+          ..liked = false
+          ..skippedCount = (existing?['skippedCount'] as int? ?? 0) + 3
+          ..lastSkippedAt = now
+          ..updatedAt = now;
+    await record.put(db, entity.toMap());
+  }
+
   MixtapeFeedbackEntity _fresh(Song song, int now) {
     return MixtapeFeedbackEntity(
       youtubeId: song.youtubeId ?? song.id,
