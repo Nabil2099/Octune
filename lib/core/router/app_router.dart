@@ -24,7 +24,12 @@ final router = GoRouter(
       routes: [
         GoRoute(path: '/home', builder: (_, _) => const HomePage()),
         GoRoute(path: '/library', builder: (_, _) => const LibraryPage()),
-        GoRoute(path: '/search', builder: (_, _) => const SearchPage()),
+        GoRoute(
+          path: '/search',
+          builder:
+              (_, state) =>
+                  SearchPage(initialQuery: state.uri.queryParameters['q']),
+        ),
         GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
         GoRoute(path: '/stats', builder: (_, _) => const ListeningStatsPage()),
       ],

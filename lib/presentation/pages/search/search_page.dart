@@ -8,7 +8,6 @@ import '../../../data/models/playlist.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/mixtape_feedback_repository.dart';
 import '../../../data/repositories/playlist_repository.dart';
-import '../../../data/repositories/recent_search_repository.dart';
 import '../../../providers/audio_provider.dart';
 import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
@@ -39,7 +38,9 @@ List<Song> buildPlaybackWindow(List<Song> songs, Song selected) {
 }
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.initialQuery});
+
+  final String? initialQuery;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -47,28 +48,62 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _linkController = TextEditingController();
   _SearchFilter _filter = _SearchFilter.all;
+  bool _linkSearchActive = false;
+  String? _lastAppliedInitialQuery;
 
   @override
   void initState() {
     super.initState();
+    _applyInitialQueryAfterBuild(widget.initialQuery);
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialQuery != widget.initialQuery) {
+      _applyInitialQueryAfterBuild(widget.initialQuery);
+    }
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _linkController.dispose();
     super.dispose();
   }
 
   void _submitSearch() {
+    _linkSearchActive = false;
     ref
         .read(searchProvider(SearchScope.main).notifier)
         .search(_controller.text);
   }
 
+  void _submitLinkSearch() {
+    final link = _linkController.text.trim();
+    if (link.isEmpty) return;
+    _linkSearchActive = true;
+    ref.read(searchProvider(SearchScope.main).notifier).search(link);
+  }
+
+  void _retrySearch() {
+    _linkSearchActive ? _submitLinkSearch() : _submitSearch();
+  }
+
   void _clearSearch() {
     _controller.clear();
+    _linkSearchActive = false;
     ref.read(searchProvider(SearchScope.main).notifier).search('');
+  }
+
+  void _clearLinkSearch() {
+    _linkController.clear();
+    if (_linkSearchActive) {
+      _linkSearchActive = false;
+      ref.read(searchProvider(SearchScope.main).notifier).search('');
+    }
   }
 
   Future<void> _handleSongAction(_SearchSongAction action, Song song) async {
@@ -220,12 +255,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _applyInitialQueryAfterBuild(String? query) {
+    final q = query?.trim() ?? '';
+    if (q.isEmpty || q == _lastAppliedInitialQuery) return;
+    _lastAppliedInitialQuery = q;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _linkController.clear();
+      _controller.text = q;
+      _controller.selection = TextSelection.collapsed(offset: q.length);
+      _submitSearch();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final searchState = ref.watch(searchProvider(SearchScope.main));
     final favorites = ref.watch(favoriteSongsProvider).value ?? const <Song>[];
-    final recentQueries =
-        ref.watch(recentSearchQueriesProvider).value ?? const <String>[];
 
     return Scaffold(
       appBar: AppBar(title: const Text('Search')),
@@ -244,6 +291,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         controller: _controller,
                         onSubmitted: _submitSearch,
                         onClear: _clearSearch,
+                      ),
+                      const SizedBox(height: 8),
+                      _YoutubeLinkField(
+                        controller: _linkController,
+                        onSubmitted: _submitLinkSearch,
+                        onClear: _clearLinkSearch,
                       ),
                       const SizedBox(height: 10),
                       _SearchFilters(
@@ -270,26 +323,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           title: 'Search failed',
                           message: '$error',
                           actionLabel: 'Try again',
-                          onAction: _submitSearch,
+                          onAction: _retrySearch,
                         ),
                     data: (results) {
                       final filtered = _filteredResults(results, favorites);
                       if (filtered.local.isEmpty && filtered.youtube.isEmpty) {
-                        final hasQuery = _controller.text.trim().isNotEmpty;
+                        final hasQuery =
+                            _controller.text.trim().isNotEmpty ||
+                            (_linkSearchActive &&
+                                _linkController.text.trim().isNotEmpty);
                         if (!hasQuery) {
-                          return _SearchDiscovery(
-                            recentQueries: recentQueries,
-                            onQuery: (query) {
-                              _controller.text = query;
-                              _controller.selection = TextSelection.collapsed(
-                                offset: query.length,
-                              );
-                              _submitSearch();
-                            },
-                            onClearRecent: () {
-                              ref.read(recentSearchRepositoryProvider).clear();
-                            },
-                          );
+                          return const _SearchDiscovery();
                         }
                         return _SearchStatus(
                           icon:
@@ -299,8 +343,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           title: hasQuery ? 'No songs found' : 'Find a track',
                           message:
                               hasQuery
-                                  ? 'Try a different title, artist, or spelling.'
-                                  : 'Search your local library and YouTube Music.',
+                                  ? 'Try a different title, artist, spelling, or YouTube link.'
+                                  : 'Search your local library and YouTube Music, or paste a YouTube link.',
                         );
                       }
 
@@ -449,6 +493,82 @@ class _SearchField extends StatelessWidget {
   }
 }
 
+class _YoutubeLinkField extends StatelessWidget {
+  const _YoutubeLinkField({
+    required this.controller,
+    required this.onSubmitted,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final VoidCallback onSubmitted;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 48,
+      child: TextField(
+        controller: controller,
+        textInputAction: TextInputAction.search,
+        keyboardType: TextInputType.url,
+        onSubmitted: (_) => onSubmitted(),
+        style: Theme.of(context).textTheme.bodyMedium,
+        decoration: InputDecoration(
+          hintText: 'Paste YouTube link',
+          prefixIcon: const Icon(Icons.link_rounded),
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              final hasText = value.text.trim().isNotEmpty;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasText)
+                    IconButton(
+                      tooltip: 'Clear YouTube link',
+                      onPressed: onClear,
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  IconButton(
+                    tooltip: 'Find YouTube track',
+                    onPressed: hasText ? onSubmitted : null,
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                  ),
+                ],
+              );
+            },
+          ),
+          filled: true,
+          fillColor: AppColors.surface.withValues(alpha: 0.34),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(
+              color: AppColors.brightLight.withValues(alpha: 0.08),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(
+              color: AppColors.brightLight.withValues(alpha: 0.08),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(
+              color: Theme.of(
+                context,
+              ).colorScheme.primary.withValues(alpha: 0.82),
+              width: 1.2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SearchFilters extends StatelessWidget {
   const _SearchFilters({required this.selected, required this.onSelected});
 
@@ -512,19 +632,10 @@ class _FilterChipButton extends StatelessWidget {
 }
 
 class _SearchDiscovery extends StatelessWidget {
-  const _SearchDiscovery({
-    required this.recentQueries,
-    required this.onQuery,
-    required this.onClearRecent,
-  });
-
-  final List<String> recentQueries;
-  final ValueChanged<String> onQuery;
-  final VoidCallback onClearRecent;
+  const _SearchDiscovery();
 
   @override
   Widget build(BuildContext context) {
-    const suggestions = ['new releases', 'chill arabic', 'jazz', 'workout'];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 132),
       children: [
@@ -537,54 +648,10 @@ class _SearchDiscovery extends StatelessWidget {
         Text('Find a track', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 6),
         Text(
-          'Search your local library, favorites, and YouTube Music.',
+          'Search your local library and YouTube Music, or paste a YouTube link.',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
             color: AppColors.brightLight.withValues(alpha: 0.72),
           ),
-        ),
-        const SizedBox(height: 22),
-        if (recentQueries.isNotEmpty) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Recent searches',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              TextButton(onPressed: onClearRecent, child: const Text('Clear')),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children:
-                recentQueries
-                    .map(
-                      (query) => ActionChip(
-                        avatar: const Icon(Icons.history_rounded, size: 18),
-                        label: Text(query),
-                        onPressed: () => onQuery(query),
-                      ),
-                    )
-                    .toList(),
-          ),
-          const SizedBox(height: 22),
-        ],
-        Text('Try searching', style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children:
-              suggestions
-                  .map(
-                    (query) => ActionChip(
-                      label: Text(query),
-                      onPressed: () => onQuery(query),
-                    ),
-                  )
-                  .toList(),
         ),
       ],
     );

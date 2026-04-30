@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:octune/core/utils/youtube_link_parser.dart';
 import 'package:octune/data/local/database/history_entity.dart';
 import 'package:octune/data/local/database/song_entity.dart';
 import 'package:octune/data/models/discovery.dart';
@@ -41,6 +42,39 @@ void main() {
       searchProvider(SearchScope.main),
       isNot(searchProvider(SearchScope.playlistAdd)),
     );
+  });
+
+  test('YouTube link parser extracts supported video URLs', () {
+    const id = 'dQw4w9WgXcQ';
+
+    expect(extractYoutubeVideoId('https://www.youtube.com/watch?v=$id'), id);
+    expect(extractYoutubeVideoId('https://music.youtube.com/watch?v=$id'), id);
+    expect(extractYoutubeVideoId('https://youtu.be/$id'), id);
+    expect(extractYoutubeVideoId('https://youtube.com/shorts/$id'), id);
+    expect(extractYoutubeVideoId('https://www.youtube.com/embed/$id'), id);
+  });
+
+  test('YouTube link parser handles URL variants and rejects non-videos', () {
+    const id = 'dQw4w9WgXcQ';
+
+    expect(
+      extractYoutubeVideoId('www.youtube.com/watch?v=$id&list=PL123&t=42s'),
+      id,
+    );
+    expect(
+      parseYoutubeVideoLink(
+        'https://www.youtube.com/playlist?list=PL123',
+      ).isYoutubeUrl,
+      isTrue,
+    );
+    expect(
+      parseYoutubeVideoLink(
+        'https://www.youtube.com/playlist?list=PL123',
+      ).videoId,
+      isNull,
+    );
+    expect(parseYoutubeVideoLink('jazz for focus').isYoutubeUrl, isFalse);
+    expect(extractYoutubeVideoId('https://example.com/watch?v=$id'), isNull);
   });
 
   test('Synced lyric line index follows playback position', () {

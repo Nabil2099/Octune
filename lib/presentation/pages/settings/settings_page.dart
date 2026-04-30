@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../data/repositories/lyrics_repository.dart';
+import '../../../data/repositories/recent_search_repository.dart';
 import '../../../providers/effects_provider.dart';
 import '../../../providers/settings_provider.dart';
 import '../../../providers/smart_downloads_provider.dart';
@@ -34,6 +35,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final cacheStats = ref.watch(youtubeCacheStatsProvider);
     final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
     final smartDownloads = ref.watch(smartDownloadsProvider);
+    final recentSearches = ref.watch(recentSearchQueriesProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -65,6 +67,39 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => context.push('/stats'),
+              ),
+              recentSearches.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Loading search history...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.error_outline_rounded),
+                      title: const Text('Search history unavailable'),
+                      subtitle: Text('$error'),
+                    ),
+                data:
+                    (queries) => _SearchHistorySettings(
+                      queries: queries,
+                      onClear:
+                          queries.isEmpty
+                              ? null
+                              : () async {
+                                await ref
+                                    .read(recentSearchRepositoryProvider)
+                                    .clear();
+                              },
+                      onQuery: (query) {
+                        context.go(
+                          Uri(
+                            path: '/search',
+                            queryParameters: {'q': query},
+                          ).toString(),
+                        );
+                      },
+                    ),
               ),
             ],
           ),
@@ -392,6 +427,73 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
     return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+}
+
+class _SearchHistorySettings extends StatelessWidget {
+  const _SearchHistorySettings({
+    required this.queries,
+    required this.onQuery,
+    this.onClear,
+  });
+
+  final List<String> queries;
+  final ValueChanged<String> onQuery;
+  final Future<void> Function()? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.history_rounded, size: 22),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'Search history',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              TextButton(
+                onPressed: onClear == null ? null : () async => onClear!(),
+                child: const Text('Clear'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (queries.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 38, bottom: 6),
+              child: Text(
+                'Your recent searches will appear here.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(left: 38),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children:
+                    queries
+                        .map(
+                          (query) => ActionChip(
+                            avatar: const Icon(Icons.search_rounded, size: 18),
+                            label: Text(query),
+                            onPressed: () => onQuery(query),
+                          ),
+                        )
+                        .toList(),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 

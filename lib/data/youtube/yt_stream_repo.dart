@@ -37,37 +37,50 @@ class YtSearchRepo {
     final data = await _client.get('/search', queryParameters: {'q': query});
     final results = data['results'] as List<dynamic>;
 
-    return results.map((item) {
-      final durationStr = item['duration'] as String?;
-      Duration duration = Duration.zero;
-      if (durationStr != null && durationStr.contains(':')) {
-        final parts = durationStr.split(':');
-        if (parts.length == 2) {
-          duration = Duration(
-            minutes: int.tryParse(parts[0]) ?? 0,
-            seconds: int.tryParse(parts[1]) ?? 0,
-          );
-        } else if (parts.length == 3) {
-          duration = Duration(
-            hours: int.tryParse(parts[0]) ?? 0,
-            minutes: int.tryParse(parts[1]) ?? 0,
-            seconds: int.tryParse(parts[2]) ?? 0,
-          );
-        }
-      }
+    return results.map((item) => _songFromTrackJson(item as Map)).toList();
+  }
 
-      return Song(
-        id: item['id'] as String,
-        title: item['title'] as String,
-        artist: item['artist'] as String,
-        album: 'YouTube',
-        duration: duration,
-        source: SongSource.youtube,
-        youtubeId: item['id'] as String,
-        thumbnailUrl: item['thumbnail'] as String?,
-      );
-    }).toList();
+  Future<Song> track(String videoId) async {
+    final data = await _client.get('/track', queryParameters: {'id': videoId});
+    return _songFromTrackJson(data as Map);
   }
 
   void dispose() {}
+}
+
+Song _songFromTrackJson(Map<dynamic, dynamic> item) {
+  final id = item['id'] as String;
+  return Song(
+    id: id,
+    title: item['title'] as String? ?? '',
+    artist: item['artist'] as String? ?? 'Unknown',
+    album: item['album'] as String? ?? 'YouTube',
+    duration: _parseDuration(item['duration'] as String?),
+    source: SongSource.youtube,
+    youtubeId: id,
+    thumbnailUrl: item['thumbnail'] as String?,
+  );
+}
+
+Duration _parseDuration(String? durationStr) {
+  if (durationStr == null || !durationStr.contains(':')) {
+    return Duration.zero;
+  }
+
+  final parts = durationStr.split(':');
+  if (parts.length == 2) {
+    return Duration(
+      minutes: int.tryParse(parts[0]) ?? 0,
+      seconds: int.tryParse(parts[1]) ?? 0,
+    );
+  }
+  if (parts.length == 3) {
+    return Duration(
+      hours: int.tryParse(parts[0]) ?? 0,
+      minutes: int.tryParse(parts[1]) ?? 0,
+      seconds: int.tryParse(parts[2]) ?? 0,
+    );
+  }
+
+  return Duration.zero;
 }

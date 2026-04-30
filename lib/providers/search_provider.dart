@@ -1,5 +1,6 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../core/utils/youtube_link_parser.dart';
 import '../data/models/song.dart';
 import '../data/repositories/recent_search_repository.dart';
 import '../data/repositories/song_repository.dart';
@@ -23,8 +24,16 @@ Future<SearchResults> runSearch(Ref ref, String query) async {
   final q = query.trim();
   if (q.isEmpty) return const SearchResults.empty();
 
-  final songRepo = await ref.read(songRepositoryProvider.future);
   final ytRepo = ref.read(ytSearchRepoProvider);
+  final link = parseYoutubeVideoLink(q);
+  if (link.isYoutubeUrl) {
+    final videoId = link.videoId;
+    if (videoId == null) return const SearchResults.empty();
+    final song = await ytRepo.track(videoId);
+    return SearchResults(local: const [], youtube: [song]);
+  }
+
+  final songRepo = await ref.read(songRepositoryProvider.future);
 
   final results = await Future.wait<List<Song>>([
     songRepo.search(q),
@@ -52,7 +61,7 @@ class SearchNotifier extends _$SearchNotifier {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
       final results = await ref.read(runSearchProvider(q).future);
-      if (scope == SearchScope.main) {
+      if (scope == SearchScope.main && !parseYoutubeVideoLink(q).isYoutubeUrl) {
         await ref.read(recentSearchRepositoryProvider).add(q);
       }
       return results;
