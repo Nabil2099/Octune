@@ -244,7 +244,7 @@ final class SongSyncNotifierProvider
         argument: null,
         retry: null,
         name: r'songSyncProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -265,7 +265,7 @@ final class SongSyncNotifierProvider
   }
 }
 
-String _$songSyncNotifierHash() => r'ac5ef36a4248a82135277c1ff8c8438cdf83e438';
+String _$songSyncNotifierHash() => r'24e7d12ee340693f89302c2e79c8c09cae8818ed';
 
 abstract class _$SongSyncNotifier extends $Notifier<AsyncValue<void>> {
   AsyncValue<void> build();

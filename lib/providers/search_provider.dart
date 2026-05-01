@@ -21,7 +21,7 @@ class SearchResults {
   const SearchResults.empty() : local = const [], youtube = const [];
 }
 
-@riverpod
+@Riverpod(keepAlive: true)
 Future<SearchResults> runSearch(Ref ref, String query) async {
   final q = query.trim();
   if (q.isEmpty) return const SearchResults.empty();
@@ -32,15 +32,18 @@ Future<SearchResults> runSearch(Ref ref, String query) async {
     final videoId = link.videoId;
     if (videoId == null) return const SearchResults.empty();
     final song = await ytRepo.track(videoId);
+    if (!ref.mounted) return const SearchResults.empty();
     return SearchResults(local: const [], youtube: [song]);
   }
 
   final songRepo = await ref.read(songRepositoryProvider.future);
+  if (!ref.mounted) return const SearchResults.empty();
 
   final results = await Future.wait<List<Song>>([
     songRepo.search(q),
     ytRepo.search(q),
   ]);
+  if (!ref.mounted) return const SearchResults.empty();
   final youtube = results[1];
   unawaited(
     ref
@@ -58,27 +61,36 @@ Future<SearchResults> runSearch(Ref ref, String query) async {
 
 enum SearchScope { main, playlistAdd }
 
-@riverpod
+@Riverpod(keepAlive: true)
 class SearchNotifier extends _$SearchNotifier {
+  var _searchVersion = 0;
+
   @override
   AsyncValue<SearchResults> build(SearchScope scope) {
     return const AsyncData(SearchResults.empty());
   }
 
   Future<void> search(String query) async {
+    final version = ++_searchVersion;
     final q = query.trim();
     if (q.isEmpty) {
+      if (!ref.mounted || version != _searchVersion) return;
       state = const AsyncData(SearchResults.empty());
       return;
     }
 
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    final result = await AsyncValue.guard(() async {
       final results = await ref.read(runSearchProvider(q).future);
+      if (!ref.mounted || version != _searchVersion) {
+        return const SearchResults.empty();
+      }
       if (scope == SearchScope.main && !parseYoutubeVideoLink(q).isYoutubeUrl) {
         await ref.read(recentSearchRepositoryProvider).add(q);
       }
       return results;
     });
+    if (!ref.mounted || version != _searchVersion) return;
+    state = result;
   }
 }

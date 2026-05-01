@@ -26,7 +26,7 @@ final class RunSearchProvider
   }) : super(
          retry: null,
          name: r'runSearchProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -64,7 +64,7 @@ final class RunSearchProvider
   }
 }
 
-String _$runSearchHash() => r'6c9626e7a8c5dbe9979336f99b75fbf105ef5a1a';
+String _$runSearchHash() => r'ec1efdb05e8a635f48652fdd0216bcb0e852d9dd';
 
 final class RunSearchFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<SearchResults>, String> {
@@ -74,7 +74,7 @@ final class RunSearchFamily extends $Family
         name: r'runSearchProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
   RunSearchProvider call(String query) =>
@@ -95,7 +95,7 @@ final class SearchNotifierProvider
   }) : super(
          retry: null,
          name: r'searchProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -133,7 +133,7 @@ final class SearchNotifierProvider
   }
 }
 
-String _$searchNotifierHash() => r'e8acaf21a5f0c37c61a186826d6202635e71ead0';
+String _$searchNotifierHash() => r'793df91fa674ede8c3487d0abe8056245c10c69f';
 
 final class SearchNotifierFamily extends $Family
     with
@@ -150,7 +150,7 @@ final class SearchNotifierFamily extends $Family
         name: r'searchProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
   SearchNotifierProvider call(SearchScope scope) =>

@@ -34,22 +34,25 @@ Future<List<Song>> songsByArtist(Ref ref, String artist) async {
   return repository.songsByArtist(artist);
 }
 
-@riverpod
+@Riverpod(keepAlive: true)
 class SongSyncNotifier extends _$SongSyncNotifier {
   @override
   AsyncValue<void> build() => const AsyncData(null);
 
   Future<void> syncDeviceLibrary() async {
     state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    final result = await AsyncValue.guard(() async {
       final repository = await ref.read(songRepositoryProvider.future);
       await repository.syncFromDevice();
     });
+    if (!ref.mounted) return;
+    state = result;
   }
 
   Future<void> toggleFavorite(Song song) async {
     final repository = await ref.read(songRepositoryProvider.future);
     final isFavorite = await repository.toggleFavorite(song);
+    if (!ref.mounted) return;
     unawaited(
       ref
           .read(smartDownloadsProvider.notifier)

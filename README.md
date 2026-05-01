@@ -106,44 +106,45 @@ flutter devices
 flutter run -d <device-id>
 ```
 
-By default, every Flutter target uses the temporary SnapDeploy backend:
+The Flutter app uses the temporary staging backend by default in debug,
+release, and across all platforms:
 
 ```txt
-https://octuneb.containers.snapdeploy.dev
+https://api.octune.tech
 ```
 
-To use a local backend on a physical Android device over USB, forward the backend port and pass the local override:
+To use a local backend on a physical Android device over USB, forward the backend port and pass an explicit override:
 
 ```bash
 adb reverse tcp:8000 tcp:8000
 flutter run --dart-define=OCTUNE_API_URL=http://127.0.0.1:8000
 ```
 
-If the phone is not connected through ADB and you want to use a local backend, pass your computer's LAN address at run time:
+If the phone is not connected through ADB and you want to use a local backend, pass your computer's LAN address explicitly:
 
 ```bash
 flutter run --dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000
 ```
 
-## Temporary Staging Backend
+## Staging API
 
-For demo and testing builds, the Flutter client defaults to:
+Temporary staging backend:
 
 ```txt
-https://octuneb.containers.snapdeploy.dev
+https://api.octune.tech
 ```
 
-You can override it at runtime or build time:
+All builds use this URL by default unless `OCTUNE_API_URL` is provided.
+
+Override:
 
 ```bash
 flutter run --dart-define=OCTUNE_API_URL=https://your-api-url
 flutter build apk --release --dart-define=OCTUNE_API_URL=https://your-api-url
 ```
 
-For local debug:
-
-- All platforms: `https://octuneb.containers.snapdeploy.dev`
-- Local backend testing: override with `OCTUNE_API_URL`
+This staging URL currently depends on the developer laptop running the backend
+behind Cloudflare Tunnel.
 
 ## Lyrics Layer
 

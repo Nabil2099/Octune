@@ -1,18 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-
 import 'api_exception.dart';
-
 part 'api_client.g.dart';
 
-const _stagingBackendUrl = 'https://octuneb.containers.snapdeploy.dev';
+const _stagingBackendUrl = 'https://api.octune.tech';
 
 /// Centralized HTTP client for all backend communication.
 ///
-/// • Auto-selects the correct base URL per platform
-/// • Configures short local/dev timeouts
-/// • Emits concise debug timing logs without response bodies
+/// Uses an explicit `OCTUNE_API_URL` override when provided, otherwise uses the
+/// shared staging backend for every platform and build mode.
 class ApiClient {
   final Dio _dio;
   final List<String> _baseUrls;
@@ -28,7 +25,7 @@ class ApiClient {
     final dio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 3),
-        sendTimeout: const Duration(seconds: 10),
+        sendTimeout: kIsWeb ? null : const Duration(seconds: 10),
         receiveTimeout: const Duration(seconds: 30),
         responseType: ResponseType.json,
       ),
