@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -446,7 +447,20 @@ class _QueueArtwork extends StatelessWidget {
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         child:
             url != null && uri!.scheme.startsWith('http')
-                ? Image.network(url, fit: BoxFit.cover)
+                ? CachedNetworkImage(
+                  imageUrl: url,
+                  fit: BoxFit.cover,
+                  fadeInDuration: Duration.zero,
+                  fadeOutDuration: Duration.zero,
+                  errorWidget:
+                      (_, _, _) => Icon(
+                        Icons.music_note_rounded,
+                        size: 20,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.58),
+                      ),
+                )
                 : Icon(
                   Icons.music_note_rounded,
                   size: 20,

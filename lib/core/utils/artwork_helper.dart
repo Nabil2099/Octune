@@ -9,26 +9,52 @@ import '../../data/youtube/api_client.dart';
 import '../theme/app_colors.dart';
 import 'media_url_helper.dart';
 
+final Map<String, Color> _dominantColorCache = {};
+
 Future<Color> extractDominantColor(Song? song, {ApiClient? client}) async {
   if (song == null) return AppColors.raspberry;
 
   ImageProvider? provider;
+  String? cacheKey;
   if (song.thumbnailUrl != null) {
     final safeUrl =
         client == null
             ? song.thumbnailUrl
             : safeThumbnailUrl(song.thumbnailUrl, client);
-    if (safeUrl != null) provider = NetworkImage(safeUrl);
+    if (safeUrl != null) {
+      cacheKey = 'thumb:$safeUrl';
+      provider = NetworkImage(safeUrl);
+    }
   } else if (song.artworkPath != null && !kIsWeb) {
+    cacheKey = 'file:${song.artworkPath}';
     provider = FileImage(File(song.artworkPath!));
   }
 
   if (provider == null) return AppColors.raspberry;
+  final cached = cacheKey == null ? null : _dominantColorCache[cacheKey];
+  if (cached != null) {
+    _debugLog('cache_hit key=$cacheKey');
+    return cached;
+  }
 
+  final watch = Stopwatch()..start();
   try {
     final palette = await PaletteGenerator.fromImageProvider(provider);
-    return palette.dominantColor?.color ?? AppColors.raspberry;
-  } catch (_) {
+    final color = palette.dominantColor?.color ?? AppColors.raspberry;
+    if (cacheKey != null) _dominantColorCache[cacheKey] = color;
+    _debugLog(
+      'cache_miss key=$cacheKey duration=${watch.elapsedMilliseconds}ms',
+    );
+    return color;
+  } catch (error) {
+    if (cacheKey != null) _dominantColorCache[cacheKey] = AppColors.raspberry;
+    _debugLog(
+      'failed key=$cacheKey duration=${watch.elapsedMilliseconds}ms error=$error',
+    );
     return AppColors.raspberry;
   }
+}
+
+void _debugLog(String message) {
+  if (kDebugMode) debugPrint('[ArtworkColor] $message');
 }

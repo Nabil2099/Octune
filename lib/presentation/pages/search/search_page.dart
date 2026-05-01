@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,9 +33,13 @@ List<Song> buildPlaybackWindow(List<Song> songs, Song selected) {
   final index = songs.indexWhere((song) => song.id == selected.id);
   if (index == -1) return [selected];
 
-  final start = index - 5 < 0 ? 0 : index - 5;
-  final end = index + 26 > songs.length ? songs.length : index + 26;
-  return songs.sublist(start, end);
+  final start = (index - 5).clamp(0, songs.length);
+  final end = (index + 26).clamp(0, songs.length);
+  final window = songs.sublist(start, end);
+  if (!window.any((song) => song.id == selected.id)) {
+    return [selected, ...window];
+  }
+  return window;
 }
 
 class SearchPage extends ConsumerStatefulWidget {
@@ -366,6 +371,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                         filtered.local,
                                         song,
                                       );
+                                      _debugPlaybackTap(
+                                        scope: 'local',
+                                        songs: filtered.local,
+                                        queue: queue,
+                                        selected: song,
+                                      );
                                       ref
                                           .read(nowPlayingProvider.notifier)
                                           .playSong(song, queue);
@@ -380,6 +391,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                       final queue = buildPlaybackWindow(
                                         filtered.youtube,
                                         song,
+                                      );
+                                      _debugPlaybackTap(
+                                        scope: 'youtube',
+                                        songs: filtered.youtube,
+                                        queue: queue,
+                                        selected: song,
                                       );
                                       ref
                                           .read(nowPlayingProvider.notifier)
@@ -429,6 +446,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
     };
   }
+}
+
+void _debugPlaybackTap({
+  required String scope,
+  required List<Song> songs,
+  required List<Song> queue,
+  required Song selected,
+}) {
+  if (!kDebugMode) return;
+  final selectedIndex = songs.indexWhere((song) => song.id == selected.id);
+  debugPrint(
+    '[SearchPlayback] scope=$scope results=${songs.length} '
+    'queue=${queue.length} selectedIndex=$selectedIndex id=${selected.id}',
+  );
 }
 
 class _SearchField extends StatelessWidget {

@@ -105,10 +105,18 @@ def _extract_artist(item: dict) -> str:
 
 def search_songs(query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> list[SearchTrack]:
     """Search YouTube Music for songs matching *query*."""
+    started = time.perf_counter()
     normalized = " ".join(query.strip().split()).lower()
     cache_key = (normalized, limit)
     cached = _search_cache.get(cache_key)
     if cached is not None:
+        logger.info(
+            "ytmusic search cache_hit q=%r limit=%d results=%d duration_ms=%d",
+            query,
+            limit,
+            len(cached),
+            int((time.perf_counter() - started) * 1000),
+        )
         return list(cached)
 
     yt = _get_ytmusic()
@@ -129,6 +137,13 @@ def search_songs(query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> list[SearchTr
             )
         )
     _search_cache.put(cache_key, tracks)
+    logger.info(
+        "ytmusic search q=%r limit=%d results=%d duration_ms=%d",
+        query,
+        limit,
+        len(tracks),
+        int((time.perf_counter() - started) * 1000),
+    )
     return tracks
 
 

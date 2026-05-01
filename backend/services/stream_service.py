@@ -41,21 +41,27 @@ class StreamService:
         """Return a direct audio stream URL, using cache when valid."""
         cached = self._cache.get(video_id)
         if cached and cached.expires_at > time.monotonic():
-            logger.debug("Cache HIT for %s", video_id)
+            logger.info("stream cache hit id=%s", video_id)
             return cached.url
 
         lock = self._locks.setdefault(video_id, asyncio.Lock())
         async with lock:
             cached = self._cache.get(video_id)
             if cached and cached.expires_at > time.monotonic():
-                logger.debug("Cache HIT for %s after wait", video_id)
+                logger.info("stream cache hit_after_wait id=%s", video_id)
                 return cached.url
 
-            logger.debug("Cache MISS for %s – extracting…", video_id)
+            logger.info("stream cache miss id=%s", video_id)
+            started = time.perf_counter()
             try:
                 url = await asyncio.wait_for(self._extract(video_id), timeout=24)
             except TimeoutError as exc:
                 raise RuntimeError(f"Timed out resolving stream URL for {video_id}") from exc
+            logger.info(
+                "stream extracted id=%s duration_ms=%d",
+                video_id,
+                int((time.perf_counter() - started) * 1000),
+            )
 
             self._cache[video_id] = _CacheEntry(
                 url=url,
@@ -86,6 +92,7 @@ class StreamService:
         if response.status_code in {403, 404, 410}:
             await self.close_open_stream(response)
             self._cache.pop(video_id, None)
+            logger.info("stream upstream expired id=%s status=%s", video_id, response.status_code)
             response = await self._open_upstream(video_id, headers)
 
         async def body() -> AsyncIterator[bytes]:
@@ -116,12 +123,19 @@ class StreamService:
         video_id: str,
         headers: dict[str, str],
     ) -> httpx.Response:
+        started = time.perf_counter()
         stream_url = await self.get_stream_url(video_id)
         timeout = httpx.Timeout(connect=8.0, read=20.0, write=8.0, pool=8.0)
         client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
         try:
             request = client.build_request("GET", stream_url, headers=headers)
             response = await client.send(request, stream=True)
+            logger.info(
+                "stream upstream opened id=%s status=%s duration_ms=%d",
+                video_id,
+                response.status_code,
+                int((time.perf_counter() - started) * 1000),
+            )
         except Exception:
             await client.aclose()
             raise

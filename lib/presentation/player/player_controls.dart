@@ -9,22 +9,23 @@ class PlayerControls extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return const Column(
+      children: [_PlayerProgress(), SizedBox(height: 4), _TransportControls()],
+    );
+  }
+}
+
+class _PlayerProgress extends ConsumerWidget {
+  const _PlayerProgress();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final nowPlaying = ref.watch(
       nowPlayingProvider.select(
-        (state) => (
-          position: state.position,
-          total: state.total,
-          isLoadingStream: state.isLoadingStream,
-          isPlaying: state.isPlaying,
-          isShuffled: state.isShuffled,
-          repeat: state.repeat,
-        ),
+        (state) => (position: state.position, total: state.total),
       ),
     );
     final notifier = ref.read(nowPlayingProvider.notifier);
-    final controlsEnabled = !nowPlaying.isLoadingStream;
-    final playPauseEnabled =
-        !nowPlaying.isLoadingStream || nowPlaying.isPlaying;
 
     final totalMs = nowPlaying.total.inMilliseconds;
     final positionMs = nowPlaying.position.inMilliseconds.clamp(
@@ -65,7 +66,33 @@ class PlayerControls extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+class _TransportControls extends ConsumerWidget {
+  const _TransportControls();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final nowPlaying = ref.watch(
+      nowPlayingProvider.select(
+        (state) => (
+          isLoadingStream: state.isLoadingStream,
+          isPlaying: state.isPlaying,
+          isShuffled: state.isShuffled,
+          repeat: state.repeat,
+        ),
+      ),
+    );
+    final notifier = ref.read(nowPlayingProvider.notifier);
+    final controlsEnabled = !nowPlaying.isLoadingStream;
+    final playPauseEnabled =
+        !nowPlaying.isLoadingStream || nowPlaying.isPlaying;
+
+    return Column(
+      children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [

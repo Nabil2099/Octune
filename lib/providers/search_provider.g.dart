@@ -64,7 +64,7 @@ final class RunSearchProvider
   }
 }
 
-String _$runSearchHash() => r'bbe38b4b4218f14f16eed3a4ff3c0fed70a29691';
+String _$runSearchHash() => r'6c9626e7a8c5dbe9979336f99b75fbf105ef5a1a';
 
 final class RunSearchFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<SearchResults>, String> {
@@ -133,7 +133,7 @@ final class SearchNotifierProvider
   }
 }
 
-String _$searchNotifierHash() => r'b3235d27ec3ae3e40f28f50106e14ca33958613c';
+String _$searchNotifierHash() => r'e8acaf21a5f0c37c61a186826d6202635e71ead0';
 
 final class SearchNotifierFamily extends $Family
     with

@@ -34,6 +34,8 @@ class AudioQueueManager {
 
   /// Tracks indices currently being resolved to prevent duplicate work.
   final Set<int> _resolvingIndices = {};
+  final Set<String> _prefetchingIds = {};
+  final Set<String> _prefetchedIds = {};
 
   AudioQueueManager(
     this._player,
@@ -54,11 +56,12 @@ class AudioQueueManager {
   void _listenToAdvance() {
     _player.currentIndexStream.listen((index) {
       if (index == null || _audioSources.isEmpty) return;
+      if (_player.playing) _prefetchUpcoming(index);
+    });
 
-      // Pre-resolve the next item so gapless playback works
-      if (index + 1 < _audioSources.length) {
-        unawaited(resolveIndex(index + 1));
-      }
+    _player.playingStream.listen((playing) {
+      final index = _player.currentIndex;
+      if (playing && index != null) _prefetchUpcoming(index);
     });
   }
 
@@ -66,6 +69,7 @@ class AudioQueueManager {
   Future<bool> resolveIndex(int index, {bool throwOnError = false}) async {
     if (index < 0 || index >= _audioSources.length) return false;
     if (_resolvingIndices.contains(index)) return true;
+    final watch = Stopwatch()..start();
 
     final source = _audioSources[index] as UriAudioSource;
     final tag = source.tag as MediaItem;
@@ -86,6 +90,9 @@ class AudioQueueManager {
           await _player.insertAudioSource(index, newSource);
           _audioSources.insert(index, newSource);
         }
+        _debugLog(
+          'resolveIndex index=$index id=$videoId cache_hit duration=${watch.elapsedMilliseconds}ms',
+        );
         return true;
       }
 
@@ -105,9 +112,14 @@ class AudioQueueManager {
         _audioSources.insert(index, newSource);
         _resolvedIds.add(videoId);
       }
+      _debugLog(
+        'resolveIndex index=$index id=$videoId network duration=${watch.elapsedMilliseconds}ms',
+      );
       return true;
     } catch (e) {
-      debugPrint('Error resolving YouTube stream for ${tag.title}: $e');
+      _debugLog(
+        'resolveIndex index=$index id=$videoId fail duration=${watch.elapsedMilliseconds}ms error=$e',
+      );
       if (throwOnError) rethrow;
       return false;
     } finally {
@@ -124,18 +136,24 @@ class AudioQueueManager {
       _audioSources.clear();
       _resolvedIds.clear();
       _resolvingIndices.clear();
+      _prefetchingIds.clear();
+      _prefetchedIds.clear();
       await _audioHandler.updateQueue(const []);
       await _player.stop();
       return;
     }
 
+    final loadWatch = Stopwatch()..start();
     final safeInitialIndex = initialIndex.clamp(0, songs.length - 1);
     final queueSession = DateTime.now().microsecondsSinceEpoch;
 
     // Reset state
     _resolvedIds.clear();
     _resolvingIndices.clear();
+    _prefetchingIds.clear();
+    _prefetchedIds.clear();
 
+    final mediaWatch = Stopwatch()..start();
     final mediaItems = <MediaItem>[];
     for (var index = 0; index < songs.length; index++) {
       mediaItems.add(
@@ -145,6 +163,9 @@ class AudioQueueManager {
         ),
       );
     }
+    _debugLog(
+      'loadQueue songs=${songs.length} initial=$safeInitialIndex mediaItems=${mediaWatch.elapsedMilliseconds}ms',
+    );
 
     // ── Pre-resolve the initial track so playback starts instantly ──
     final initialSong = songs[safeInitialIndex];
@@ -152,25 +173,35 @@ class AudioQueueManager {
     final initialYoutubeId =
         initialSong.isYoutube ? initialSong.youtubeId ?? initialSong.id : null;
     if (initialYoutubeId != null) {
+      final resolveWatch = Stopwatch()..start();
       try {
         final cachedPath = await _cacheService.cachedPathForVideo(
           initialYoutubeId,
         );
         if (cachedPath != null) {
-          initialStreamUrl = Uri.file(cachedPath).toString();
+          initialStreamUrl = cachedPath;
+          _debugLog(
+            'loadQueue initialResolve id=$initialYoutubeId cache_hit duration=${resolveWatch.elapsedMilliseconds}ms',
+          );
         } else {
           initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
             initialYoutubeId,
           );
           _resolvedIds.add(initialYoutubeId);
+          _debugLog(
+            'loadQueue initialResolve id=$initialYoutubeId network duration=${resolveWatch.elapsedMilliseconds}ms',
+          );
         }
       } catch (e) {
-        debugPrint('Failed to resolve initial track: $e');
+        _debugLog(
+          'loadQueue initialResolve id=$initialYoutubeId fail duration=${resolveWatch.elapsedMilliseconds}ms error=$e',
+        );
         rethrow; // Let caller handle – can't play without a URL
       }
     }
 
     // ── Build the audio source list ──
+    final sourceWatch = Stopwatch()..start();
     final audioSources = <AudioSource>[];
     for (int i = 0; i < mediaItems.length; i++) {
       final item = mediaItems[i];
@@ -189,23 +220,27 @@ class AudioQueueManager {
         audioSources.add(_audioSourceForItem(item));
       }
     }
+    _debugLog('loadQueue audioSources=${sourceWatch.elapsedMilliseconds}ms');
 
     _audioSources
       ..clear()
       ..addAll(audioSources);
 
+    final setSourcesWatch = Stopwatch()..start();
     await _player.setAudioSources(
       audioSources,
       initialIndex: safeInitialIndex,
       initialPosition: initialPosition,
     );
+    _debugLog(
+      'loadQueue setAudioSources=${setSourcesWatch.elapsedMilliseconds}ms',
+    );
+    final handlerWatch = Stopwatch()..start();
     await _audioHandler.updateQueue(mediaItems);
+    _debugLog('loadQueue updateQueue=${handlerWatch.elapsedMilliseconds}ms');
     _startPlayback();
-
-    // Eagerly resolve the next track for gapless playback
-    if (safeInitialIndex + 1 < _audioSources.length) {
-      unawaited(resolveIndex(safeInitialIndex + 1));
-    }
+    _prefetchUpcoming(safeInitialIndex);
+    _debugLog('loadQueue total=${loadWatch.elapsedMilliseconds}ms');
   }
 
   Future<void> skipToIndex(int index) async {
@@ -213,9 +248,7 @@ class AudioQueueManager {
     await resolveIndex(index, throwOnError: true);
     await _player.seek(Duration.zero, index: index);
     _startPlayback();
-    if (index + 1 < _audioSources.length) {
-      unawaited(resolveIndex(index + 1));
-    }
+    _prefetchUpcoming(index);
   }
 
   Future<void> playNext(Song song) async {
@@ -337,24 +370,69 @@ class AudioQueueManager {
     final uri =
         streamUrl == null
             ? _dummyUri
-            : streamUrl.startsWith('file://')
+            : streamUrl.startsWith('http')
             ? Uri.parse(streamUrl)
-            : Uri.parse(streamUrl);
+            : Uri.file(streamUrl);
     return AudioSource.uri(
       uri,
       tag: item,
       headers:
-          streamUrl == null || streamUrl.startsWith('file://')
-              ? null
-              : _ytHeaders,
+          streamUrl != null && streamUrl.startsWith('http') ? _ytHeaders : null,
     );
   }
 
   void _startPlayback() {
+    final watch = Stopwatch()..start();
     unawaited(
-      _player.play().catchError((Object error, StackTrace stackTrace) {
-        debugPrint('Playback start failed: $error');
+      _player
+          .play()
+          .then(
+            (_) => _debugLog(
+              'player.play completed duration=${watch.elapsedMilliseconds}ms',
+            ),
+          )
+          .catchError((Object error, StackTrace stackTrace) {
+            _debugLog(
+              'player.play failed duration=${watch.elapsedMilliseconds}ms error=$error',
+            );
+          }),
+    );
+  }
+
+  void _prefetchUpcoming(int currentIndex, {int count = 2}) {
+    if (kIsWeb || _audioSources.isEmpty) return;
+    final ids = <String>[];
+    for (
+      var index = currentIndex + 1;
+      index < _audioSources.length && ids.length < count;
+      index++
+    ) {
+      final source = _audioSources[index] as UriAudioSource;
+      if (source.uri != _dummyUri) continue;
+      final tag = source.tag as MediaItem;
+      if (tag.extras?['source'] != SongSource.youtube.name) continue;
+      final videoId = tag.extras?['youtubeId'] as String?;
+      if (videoId == null ||
+          _resolvedIds.contains(videoId) ||
+          _prefetchedIds.contains(videoId) ||
+          _prefetchingIds.contains(videoId)) {
+        continue;
+      }
+      ids.add(videoId);
+    }
+    if (ids.isEmpty) return;
+
+    _prefetchingIds.addAll(ids);
+    _debugLog('prefetchUpcoming current=$currentIndex ids=${ids.length}');
+    unawaited(
+      _ytStreamRepo.prefetchStreamUrls(ids).whenComplete(() {
+        _prefetchingIds.removeAll(ids);
+        _prefetchedIds.addAll(ids);
       }),
     );
+  }
+
+  void _debugLog(String message) {
+    if (kDebugMode) debugPrint('[AudioQueueManager] $message');
   }
 }

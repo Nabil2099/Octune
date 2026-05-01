@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/utils/youtube_link_parser.dart';
@@ -39,7 +41,19 @@ Future<SearchResults> runSearch(Ref ref, String query) async {
     songRepo.search(q),
     ytRepo.search(q),
   ]);
-  return SearchResults(local: results[0], youtube: results[1]);
+  final youtube = results[1];
+  unawaited(
+    ref
+        .read(ytStreamRepoProvider)
+        .prefetchStreamUrls(
+          youtube
+              .map((song) => song.youtubeId ?? song.id)
+              .where((id) => id.isNotEmpty)
+              .take(5)
+              .toList(),
+        ),
+  );
+  return SearchResults(local: results[0], youtube: youtube);
 }
 
 enum SearchScope { main, playlistAdd }

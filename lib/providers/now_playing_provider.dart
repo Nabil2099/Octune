@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -228,6 +229,10 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     PlaybackOrigin origin = PlaybackOrigin.normal,
     Duration initialPosition = Duration.zero,
   }) async {
+    final watch = Stopwatch()..start();
+    _debugLog(
+      'playSong start id=${song.id} title="${song.title}" queue=${queueSongs.length}',
+    );
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
     _loadingSuppressedUntilPlay = false;
@@ -242,6 +247,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
         initialIndex: index == -1 ? 0 : index,
         initialPosition: initialPosition,
       );
+      _debugLog(
+        'playSong loadQueue done id=${song.id} duration=${watch.elapsedMilliseconds}ms',
+      );
       final historyRepo = ref.read(historyRepositoryProvider);
       await historyRepo.recordPlay(song);
       unawaited(
@@ -250,6 +258,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
             .cacheRecentlyPlayedIfNeeded(song),
       );
     } catch (e) {
+      _debugLog(
+        'playSong fail id=${song.id} duration=${watch.elapsedMilliseconds}ms error=$e',
+      );
       _showPlaybackError('Could not play "${song.title}".');
       final player = ref.read(audioPlayerProvider);
       await player.stop();
@@ -394,6 +405,11 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       suppressUntilPlay: _loadingSuppressedUntilPlay,
     );
     if (state.isLoadingStream != nextLoading) {
+      _debugLog(
+        'loading ${state.isLoadingStream} -> $nextLoading '
+        'song=${state.song?.id} processing=${(processingState ?? player.processingState).name} '
+        'playing=${player.playing} resolving=$_resolvingCurrentStream',
+      );
       state = state.copyWith(isLoadingStream: nextLoading);
     }
   }
@@ -453,5 +469,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     await ref
         .read(historyRepositoryProvider)
         .savePosition(song, state.position, total);
+  }
+
+  void _debugLog(String message) {
+    if (kDebugMode) debugPrint('[NowPlaying] $message');
   }
 }

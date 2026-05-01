@@ -6,11 +6,13 @@ import 'api_exception.dart';
 
 part 'api_client.g.dart';
 
+const _personalReleaseBackendUrl = 'http://192.168.100.3:8000';
+
 /// Centralized HTTP client for all backend communication.
 ///
 /// • Auto-selects the correct base URL per platform
-/// • Configures sensible timeouts (stream extraction can be slow)
-/// • Adds a logging interceptor in debug builds
+/// • Configures short local/dev timeouts
+/// • Emits concise debug timing logs without response bodies
 class ApiClient {
   final Dio _dio;
   final List<String> _baseUrls;
@@ -24,21 +26,12 @@ class ApiClient {
   static Dio _createDio() {
     final dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(seconds: 8),
-        receiveTimeout: const Duration(seconds: 75),
+        connectTimeout: const Duration(seconds: 3),
+        sendTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 30),
         responseType: ResponseType.json,
       ),
     );
-
-    if (kDebugMode) {
-      dio.interceptors.add(
-        LogInterceptor(
-          requestBody: false,
-          responseBody: true,
-          logPrint: (o) => debugPrint('[Dio] $o'),
-        ),
-      );
-    }
 
     return dio;
   }
@@ -47,9 +40,13 @@ class ApiClient {
     const configuredUrl = String.fromEnvironment('OCTUNE_API_URL');
     if (configuredUrl.isNotEmpty) return [_normalizeBaseUrl(configuredUrl)];
 
+    if (kReleaseMode) {
+      return [_personalReleaseBackendUrl];
+    }
+
     if (kIsWeb) return ['http://127.0.0.1:8000'];
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return ['http://192.168.100.3:8000', 'http://10.0.2.2:8000'];
+      return ['http://127.0.0.1:8000', 'http://10.0.2.2:8000'];
     }
     return ['http://127.0.0.1:8000'];
   }
@@ -73,12 +70,16 @@ class ApiClient {
     return _requestWithFallback(
       (baseUrl) =>
           _dio.get(_urlFor(baseUrl, path), queryParameters: queryParameters),
+      method: 'GET',
+      path: path,
     );
   }
 
   Future<dynamic> post(String path, {Object? data}) async {
     return _requestWithFallback(
       (baseUrl) => _dio.post(_urlFor(baseUrl, path), data: data),
+      method: 'POST',
+      path: path,
     );
   }
 
@@ -114,27 +115,78 @@ class ApiClient {
   }
 
   Future<dynamic> _requestWithFallback(
-    Future<Response<dynamic>> Function(String baseUrl) request,
-  ) async {
+    Future<Response<dynamic>> Function(String baseUrl) request, {
+    required String method,
+    required String path,
+  }) async {
     DioException? lastNetworkError;
+    final totalWatch = Stopwatch()..start();
+    var attempts = 0;
 
     for (var index = 0; index < _baseUrls.length; index++) {
+      final baseUrl = _baseUrls[index];
+      attempts++;
+      final attemptWatch = Stopwatch()..start();
       try {
-        final response = await request(_baseUrls[index]);
+        final response = await request(baseUrl);
+        _debugLogRequest(
+          method: method,
+          path: path,
+          baseUrl: baseUrl,
+          success: true,
+          attempts: attempts,
+          attemptMs: attemptWatch.elapsedMilliseconds,
+          totalMs: totalWatch.elapsedMilliseconds,
+          statusCode: response.statusCode,
+        );
         return response.data;
       } on DioException catch (e) {
-        if (!_shouldTryNextBaseUrl(e) || index == _baseUrls.length - 1) {
+        final shouldFallback =
+            _shouldTryNextBaseUrl(e) && index < _baseUrls.length - 1;
+        _debugLogRequest(
+          method: method,
+          path: path,
+          baseUrl: baseUrl,
+          success: false,
+          attempts: attempts,
+          attemptMs: attemptWatch.elapsedMilliseconds,
+          totalMs: totalWatch.elapsedMilliseconds,
+          statusCode: e.response?.statusCode,
+          error: e.type.name,
+          willFallback: shouldFallback,
+        );
+        if (!shouldFallback) {
           throw _mapDioError(e, attemptedBaseUrls: _baseUrls);
         }
         lastNetworkError = e;
-        debugPrint(
-          'Backend unavailable at ${_baseUrls[index]}; trying '
-          '${_baseUrls[index + 1]}.',
-        );
       }
     }
 
     throw _mapDioError(lastNetworkError!, attemptedBaseUrls: _baseUrls);
+  }
+
+  void _debugLogRequest({
+    required String method,
+    required String path,
+    required String baseUrl,
+    required bool success,
+    required int attempts,
+    required int attemptMs,
+    required int totalMs,
+    int? statusCode,
+    String? error,
+    bool willFallback = false,
+  }) {
+    if (!kDebugMode) return;
+    final status = success ? 'ok' : 'fail';
+    final code = statusCode == null ? '' : ' status=$statusCode';
+    final failure = error == null ? '' : ' error=$error';
+    final fallback = willFallback ? ' fallback=true' : '';
+    debugPrint(
+      '[ApiClient] $method $path $status base=$baseUrl '
+      'attempts=$attempts attempt=${attemptMs}ms total=${totalMs}ms'
+      '$code$failure$fallback',
+    );
   }
 
   static bool _shouldTryNextBaseUrl(DioException e) {
@@ -159,20 +211,27 @@ class ApiClient {
         attemptedBaseUrls.isEmpty
             ? ''
             : ' Tried: ${attemptedBaseUrls.join(', ')}.';
+    final androidHint =
+        defaultTargetPlatform == TargetPlatform.android && !kReleaseMode
+            ? ' For a physical Android phone, run '
+                '`adb reverse tcp:8000 tcp:8000` before launching, or start '
+                'with `--dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000`.'
+            : '';
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
         return ApiException(
           message:
-              'Request timed out. Is the backend running?$attemptedServers',
+              'Request timed out. Is the backend running?$attemptedServers'
+              '$androidHint',
           originalError: e,
         );
       case DioExceptionType.connectionError:
         return ApiException(
           message:
               'Could not connect to server. Check your connection.'
-              '$attemptedServers',
+              '$attemptedServers$androidHint',
           originalError: e,
         );
       case DioExceptionType.badResponse:

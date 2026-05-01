@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/media_url_helper.dart';
@@ -60,15 +61,13 @@ class _SongArtworkState extends ConsumerState<SongArtwork> {
         dimension: widget.size,
         child:
             hasImage
-                ? Image.network(
-                  imageUrl!,
+                ? CachedNetworkImage(
+                  imageUrl: imageUrl!,
                   fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  webHtmlElementStrategy:
-                      kIsWeb
-                          ? WebHtmlElementStrategy.prefer
-                          : WebHtmlElementStrategy.never,
-                  errorBuilder: (_, _, _) {
+                  fadeInDuration: Duration.zero,
+                  fadeOutDuration: Duration.zero,
+                  placeholder: (_, _) => _fallback(),
+                  errorWidget: (_, _, _) {
                     if (kIsWeb && !_useProxy) {
                       WidgetsBinding.instance.addPostFrameCallback((_) {
                         if (mounted) setState(() => _useProxy = true);

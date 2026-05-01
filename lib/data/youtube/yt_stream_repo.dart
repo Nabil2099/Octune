@@ -15,8 +15,44 @@ class YtStreamRepo {
       return webProxyUrl(videoId);
     }
 
-    final data = await _client.get('/stream', queryParameters: {'id': videoId});
-    return data['url'] as String;
+    final watch = Stopwatch()..start();
+    try {
+      final data = await _client.get(
+        '/stream',
+        queryParameters: {'id': videoId},
+      );
+      _debugLog(
+        'resolveStreamUrl id=$videoId ok duration=${watch.elapsedMilliseconds}ms',
+      );
+      return data['url'] as String;
+    } catch (error) {
+      _debugLog(
+        'resolveStreamUrl id=$videoId fail duration=${watch.elapsedMilliseconds}ms error=$error',
+      );
+      rethrow;
+    }
+  }
+
+  Future<void> prefetchStreamUrls(List<String> videoIds) async {
+    final ids = <String>[];
+    for (final rawId in videoIds) {
+      final id = rawId.trim();
+      if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
+      if (ids.length == 8) break;
+    }
+    if (ids.isEmpty) return;
+
+    final watch = Stopwatch()..start();
+    try {
+      await _client.post('/prefetch-streams', data: {'ids': ids});
+      _debugLog(
+        'prefetchStreamUrls ids=${ids.length} ok duration=${watch.elapsedMilliseconds}ms',
+      );
+    } catch (error) {
+      _debugLog(
+        'prefetchStreamUrls ids=${ids.length} fail duration=${watch.elapsedMilliseconds}ms error=$error',
+      );
+    }
   }
 
   String webProxyUrl(String videoId) {
@@ -24,6 +60,10 @@ class YtStreamRepo {
   }
 
   void dispose() {}
+}
+
+void _debugLog(String message) {
+  if (kDebugMode) debugPrint('[YtStreamRepo] $message');
 }
 
 /// Searches YouTube Music via the backend and returns [Song] results.

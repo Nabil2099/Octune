@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from typing import TypeVar
 from urllib.parse import urlparse
@@ -24,6 +25,9 @@ from models.schemas import (
     LyricsResponse,
     MixtapeRequest,
     PlaylistDetail,
+    PrefetchStreamFailure,
+    PrefetchStreamsRequest,
+    PrefetchStreamsResponse,
     RecommendationRequest,
     RecommendationResponse,
     SearchResponse,
@@ -154,12 +158,19 @@ async def search(
     limit: int = Query(20, ge=1, le=50, description="Max results"),
 ):
     """Uses ytmusicapi to search for songs matching the query."""
+    started = time.perf_counter()
     try:
         results = await _run_blocking(
             search_songs,
             q,
             limit,
             timeout=SEARCH_TIMEOUT_SECONDS,
+        )
+        logger.info(
+            "/search q=%r results=%d duration_ms=%d",
+            q,
+            len(results),
+            int((time.perf_counter() - started) * 1000),
         )
         return SearchResponse(results=results)
     except HTTPException:
@@ -265,9 +276,15 @@ async def lyrics(
 async def stream(
     id: str = Query(..., min_length=1, description="YouTube video ID"),
 ):
-    """Extracts a playable audio stream URL via yt-dlp (cached for 5 min)."""
+    """Extracts a playable audio stream URL via yt-dlp."""
+    started = time.perf_counter()
     try:
         url = await stream_service.get_stream_url(id)
+        logger.info(
+            "/stream id=%s duration_ms=%d",
+            id,
+            int((time.perf_counter() - started) * 1000),
+        )
         return StreamResponse(url=url)
     except RuntimeError as exc:
         logger.warning("Stream extraction failed for id=%r: %s", id, exc)
@@ -275,6 +292,46 @@ async def stream(
     except Exception as exc:
         logger.exception("Unexpected error extracting stream for id=%r", id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post(
+    "/prefetch-streams",
+    response_model=PrefetchStreamsResponse,
+    tags=["streaming"],
+    summary="Warm stream URL cache for upcoming YouTube tracks",
+)
+async def prefetch_streams(payload: PrefetchStreamsRequest):
+    ids: list[str] = []
+    for raw_id in payload.ids:
+        video_id = raw_id.strip()
+        if video_id and video_id not in ids:
+            ids.append(video_id)
+        if len(ids) == 8:
+            break
+
+    async def prefetch_one(video_id: str):
+        try:
+            await stream_service.get_stream_url(video_id)
+            return video_id, None
+        except Exception as exc:
+            return video_id, str(exc)[:160]
+
+    started = time.perf_counter()
+    results = await asyncio.gather(*(prefetch_one(video_id) for video_id in ids))
+    prefetched = [video_id for video_id, error in results if error is None]
+    failed = [
+        PrefetchStreamFailure(id=video_id, error=error or "Unknown error")
+        for video_id, error in results
+        if error is not None
+    ]
+    logger.info(
+        "/prefetch-streams ids=%d prefetched=%d failed=%d duration_ms=%d",
+        len(ids),
+        len(prefetched),
+        len(failed),
+        int((time.perf_counter() - started) * 1000),
+    )
+    return PrefetchStreamsResponse(prefetched=prefetched, failed=failed)
 
 
 @app.api_route(
@@ -294,8 +351,15 @@ async def audio(
     range: str | None = Header(None),
 ):
     """Proxies audio through the backend so web playback avoids CDN failures."""
+    started = time.perf_counter()
     try:
         upstream, body = await stream_service.open_stream(video_id, range)
+        logger.info(
+            "/audio id=%s status=%s duration_ms=%d",
+            video_id,
+            upstream.status_code,
+            int((time.perf_counter() - started) * 1000),
+        )
     except RuntimeError as exc:
         logger.warning("Audio proxy extraction failed for id=%r: %s", video_id, exc)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
