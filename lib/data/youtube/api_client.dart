@@ -6,7 +6,7 @@ import 'api_exception.dart';
 
 part 'api_client.g.dart';
 
-const _personalReleaseBackendUrl = 'http://192.168.100.3:8000';
+const _stagingBackendUrl = 'https://octuneb.containers.snapdeploy.dev';
 
 /// Centralized HTTP client for all backend communication.
 ///
@@ -16,6 +16,7 @@ const _personalReleaseBackendUrl = 'http://192.168.100.3:8000';
 class ApiClient {
   final Dio _dio;
   final List<String> _baseUrls;
+  String? _lastSuccessfulBaseUrl;
 
   ApiClient({Dio? dio, List<String>? baseUrls})
     : _dio = dio ?? _createDio(),
@@ -40,15 +41,7 @@ class ApiClient {
     const configuredUrl = String.fromEnvironment('OCTUNE_API_URL');
     if (configuredUrl.isNotEmpty) return [_normalizeBaseUrl(configuredUrl)];
 
-    if (kReleaseMode) {
-      return [_personalReleaseBackendUrl];
-    }
-
-    if (kIsWeb) return ['http://127.0.0.1:8000'];
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return ['http://127.0.0.1:8000', 'http://10.0.2.2:8000'];
-    }
-    return ['http://127.0.0.1:8000'];
+    return [_stagingBackendUrl];
   }
 
   static String _normalizeBaseUrl(String url) {
@@ -107,7 +100,8 @@ class ApiClient {
   }
 
   String backendUrl(String path, {Map<String, String>? queryParameters}) {
-    final uri = Uri.parse(_urlFor(_baseUrls.first, path));
+    final baseUrl = _lastSuccessfulBaseUrl ?? _baseUrls.first;
+    final uri = Uri.parse(_urlFor(baseUrl, path));
     if (queryParameters == null || queryParameters.isEmpty) {
       return uri.toString();
     }
@@ -123,12 +117,14 @@ class ApiClient {
     final totalWatch = Stopwatch()..start();
     var attempts = 0;
 
-    for (var index = 0; index < _baseUrls.length; index++) {
-      final baseUrl = _baseUrls[index];
+    final baseUrls = _orderedBaseUrls();
+    for (var index = 0; index < baseUrls.length; index++) {
+      final baseUrl = baseUrls[index];
       attempts++;
       final attemptWatch = Stopwatch()..start();
       try {
         final response = await request(baseUrl);
+        _lastSuccessfulBaseUrl = baseUrl;
         _debugLogRequest(
           method: method,
           path: path,
@@ -142,7 +138,7 @@ class ApiClient {
         return response.data;
       } on DioException catch (e) {
         final shouldFallback =
-            _shouldTryNextBaseUrl(e) && index < _baseUrls.length - 1;
+            _shouldTryNextBaseUrl(e) && index < baseUrls.length - 1;
         _debugLogRequest(
           method: method,
           path: path,
@@ -156,13 +152,25 @@ class ApiClient {
           willFallback: shouldFallback,
         );
         if (!shouldFallback) {
-          throw _mapDioError(e, attemptedBaseUrls: _baseUrls);
+          throw _mapDioError(e, attemptedBaseUrls: baseUrls);
         }
         lastNetworkError = e;
       }
     }
 
-    throw _mapDioError(lastNetworkError!, attemptedBaseUrls: _baseUrls);
+    throw _mapDioError(lastNetworkError!, attemptedBaseUrls: baseUrls);
+  }
+
+  List<String> _orderedBaseUrls() {
+    final activeBaseUrl = _lastSuccessfulBaseUrl;
+    if (activeBaseUrl == null || !_baseUrls.contains(activeBaseUrl)) {
+      return _baseUrls;
+    }
+    return [
+      activeBaseUrl,
+      for (final baseUrl in _baseUrls)
+        if (baseUrl != activeBaseUrl) baseUrl,
+    ];
   }
 
   void _debugLogRequest({
@@ -211,8 +219,11 @@ class ApiClient {
         attemptedBaseUrls.isEmpty
             ? ''
             : ' Tried: ${attemptedBaseUrls.join(', ')}.';
+    final attemptedLocalBackend = attemptedBaseUrls.any(_isLocalBackendUrl);
     final androidHint =
-        defaultTargetPlatform == TargetPlatform.android && !kReleaseMode
+        attemptedLocalBackend &&
+                defaultTargetPlatform == TargetPlatform.android &&
+                !kReleaseMode
             ? ' For a physical Android phone, run '
                 '`adb reverse tcp:8000 tcp:8000` before launching, or start '
                 'with `--dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000`.'
@@ -251,6 +262,14 @@ class ApiClient {
           originalError: e,
         );
     }
+  }
+
+  static bool _isLocalBackendUrl(String url) {
+    final host = Uri.tryParse(url)?.host;
+    return host == '127.0.0.1' ||
+        host == 'localhost' ||
+        host == '10.0.2.2' ||
+        (host?.startsWith('192.168.') ?? false);
   }
 
   void dispose() {

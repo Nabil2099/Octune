@@ -106,20 +106,44 @@ flutter devices
 flutter run -d <device-id>
 ```
 
-For web or desktop, the app uses `http://127.0.0.1:8000` as the default backend URL.
+By default, every Flutter target uses the temporary SnapDeploy backend:
 
-For Android, the app tries `http://127.0.0.1:8000` first and then falls back to the emulator host address, `http://10.0.2.2:8000`. When running on a physical device over USB, forward the backend port before launching:
+```txt
+https://octuneb.containers.snapdeploy.dev
+```
+
+To use a local backend on a physical Android device over USB, forward the backend port and pass the local override:
 
 ```bash
 adb reverse tcp:8000 tcp:8000
-flutter run
+flutter run --dart-define=OCTUNE_API_URL=http://127.0.0.1:8000
 ```
 
-If the phone is not connected through ADB, pass your computer's LAN address at run time:
+If the phone is not connected through ADB and you want to use a local backend, pass your computer's LAN address at run time:
 
 ```bash
 flutter run --dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000
 ```
+
+## Temporary Staging Backend
+
+For demo and testing builds, the Flutter client defaults to:
+
+```txt
+https://octuneb.containers.snapdeploy.dev
+```
+
+You can override it at runtime or build time:
+
+```bash
+flutter run --dart-define=OCTUNE_API_URL=https://your-api-url
+flutter build apk --release --dart-define=OCTUNE_API_URL=https://your-api-url
+```
+
+For local debug:
+
+- All platforms: `https://octuneb.containers.snapdeploy.dev`
+- Local backend testing: override with `OCTUNE_API_URL`
 
 ## Lyrics Layer
 

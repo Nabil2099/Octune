@@ -36,3 +36,22 @@ Start Command: leave empty
 ```
 
 If the deployed URL shows `Welcome to nginx`, the wrong image/template was deployed. Recreate the container using this Dockerfile.
+
+## YouTube bot-check cookies
+
+If `/stream` returns a message like `Sign in to confirm you're not a bot`,
+YouTube is challenging the deployed server IP. Export YouTube cookies in
+Netscape `cookies.txt` format, base64-encode the file, and set this SnapDeploy
+environment variable:
+
+```txt
+YTDLP_COOKIES_B64=<base64 cookies.txt content>
+```
+
+You can also mount/provide a cookie file path and set:
+
+```txt
+YTDLP_COOKIE_FILE=/path/to/cookies.txt
+```
+
+Do not commit cookie files to the repository.

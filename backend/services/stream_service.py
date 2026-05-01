@@ -10,10 +10,15 @@ from typing import AsyncIterator
 
 import httpx
 import yt_dlp
+from yt_dlp.utils import DownloadError
 
-from config import STREAM_CACHE_TTL, YTDL_OPTIONS
+from config import STREAM_CACHE_TTL, get_ytdl_options
 
 logger = logging.getLogger(__name__)
+
+
+class YouTubeAuthRequiredError(RuntimeError):
+    """Raised when YouTube requires cookies/sign-in for extraction."""
 
 
 # ── Cache entry ───────────────────────────────────────────────────────
@@ -79,8 +84,9 @@ class StreamService:
         range_header: str | None = None,
     ) -> tuple[httpx.Response, AsyncIterator[bytes]]:
         """Open the resolved stream URL, preserving browser range requests."""
+        ytdl_options = get_ytdl_options()
         headers = {
-            "User-Agent": YTDL_OPTIONS.get(
+            "User-Agent": ytdl_options.get(
                 "user_agent",
                 "Mozilla/5.0",
             ),
@@ -147,8 +153,18 @@ class StreamService:
         """Synchronous yt-dlp extraction – called inside executor."""
         yt_url = f"https://music.youtube.com/watch?v={video_id}"
 
-        with yt_dlp.YoutubeDL(YTDL_OPTIONS) as ydl:
-            info = ydl.extract_info(yt_url, download=False)
+        try:
+            with yt_dlp.YoutubeDL(get_ytdl_options()) as ydl:
+                info = ydl.extract_info(yt_url, download=False)
+        except DownloadError as exc:
+            message = str(exc)
+            if _requires_youtube_auth(message):
+                raise YouTubeAuthRequiredError(
+                    "YouTube is requiring sign-in/cookies for this video on "
+                    "the deployed server. Configure YTDLP_COOKIES_B64 or "
+                    "YTDLP_COOKIE_FILE for yt-dlp."
+                ) from exc
+            raise RuntimeError(_safe_yt_dlp_error(message)) from exc
 
         if not info:
             raise RuntimeError(f"yt-dlp returned no info for {video_id}")
@@ -191,3 +207,13 @@ class StreamService:
 
 # Module-level singleton so all requests share the same cache.
 stream_service = StreamService()
+
+
+def _requires_youtube_auth(message: str) -> bool:
+    normalized = message.lower()
+    return "sign in to confirm" in normalized or "not a bot" in normalized
+
+
+def _safe_yt_dlp_error(message: str) -> str:
+    first_line = message.splitlines()[0] if message else "yt-dlp extraction failed"
+    return first_line[:240]

@@ -37,7 +37,7 @@ from models.schemas import (
 from services.lyrics_service import get_lyrics
 from services.music_service import get_playlist, get_track, search_songs
 from services.recommendation_service import create_discovery, create_mixtape, recommend_music
-from services.stream_service import stream_service
+from services.stream_service import YouTubeAuthRequiredError, stream_service
 from config import (
     DISCOVERY_TIMEOUT_SECONDS,
     MIXTAPE_TIMEOUT_SECONDS,
@@ -269,7 +269,11 @@ async def lyrics(
 @app.get(
     "/stream",
     response_model=StreamResponse,
-    responses={404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    responses={
+        404: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+    },
     tags=["streaming"],
     summary="Get a direct audio stream URL",
 )
@@ -286,6 +290,9 @@ async def stream(
             int((time.perf_counter() - started) * 1000),
         )
         return StreamResponse(url=url)
+    except YouTubeAuthRequiredError as exc:
+        logger.warning("YouTube auth required for stream id=%r: %s", id, exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
         logger.warning("Stream extraction failed for id=%r: %s", id, exc)
         raise HTTPException(status_code=404, detail=str(exc)) from exc
