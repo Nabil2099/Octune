@@ -44,31 +44,36 @@ class _AlbumArtWidgetState extends State<AlbumArtWidget>
       animation: _controller,
       builder: (context, _) {
         final glow = 20 + (_controller.value * 16);
+        final colorScheme = Theme.of(context).colorScheme;
         return Container(
-          width: 280,
-          height: 280,
+          width: 304,
+          height: 304,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(28),
             boxShadow: [
               BoxShadow(
-                color: AppColors.raspberry.withValues(alpha: 0.25),
+                color: colorScheme.primary.withValues(alpha: 0.26),
                 blurRadius: glow,
-                spreadRadius: 1,
+                spreadRadius: 2,
+                offset: const Offset(0, 10),
               ),
             ],
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [AppColors.midWater, AppColors.deepWater],
+              colors: [
+                colorScheme.primary.withValues(alpha: 0.34),
+                AppColors.deepWater,
+              ],
             ),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(28),
             child: SongArtwork(
               imageUrl: widget.imageUrl,
               isYoutube: widget.isYoutube,
-              size: 280,
-              borderRadius: 22,
+              size: 304,
+              borderRadius: 28,
               fallbackColor: Colors.transparent,
               iconSize: 72,
             ),

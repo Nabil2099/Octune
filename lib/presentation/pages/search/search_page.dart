@@ -56,6 +56,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _linkController = TextEditingController();
   _SearchFilter _filter = _SearchFilter.all;
   bool _linkSearchActive = false;
+  bool _showLinkSearch = false;
   String? _lastAppliedInitialQuery;
 
   @override
@@ -89,6 +90,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _submitLinkSearch() {
     final link = _linkController.text.trim();
     if (link.isEmpty) return;
+    _showLinkSearch = true;
     _linkSearchActive = true;
     ref.read(searchProvider(SearchScope.main).notifier).search(link);
   }
@@ -109,6 +111,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _linkSearchActive = false;
       ref.read(searchProvider(SearchScope.main).notifier).search('');
     }
+  }
+
+  void _toggleLinkSearch() {
+    setState(() => _showLinkSearch = !_showLinkSearch);
+  }
+
+  void _searchSuggestion(String query) {
+    _linkSearchActive = false;
+    _controller.text = query;
+    _controller.selection = TextSelection.collapsed(offset: query.length);
+    ref.read(searchProvider(SearchScope.main).notifier).search(query);
   }
 
   Future<void> _handleSongAction(_SearchSongAction action, Song song) async {
@@ -268,6 +281,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _linkController.clear();
+      _showLinkSearch = false;
       _controller.text = q;
       _controller.selection = TextSelection.collapsed(offset: q.length);
       _submitSearch();
@@ -280,28 +294,49 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final favorites = ref.watch(favoriteSongsProvider).value ?? const <Song>[];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Search')),
       body: SafeArea(
-        top: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 920),
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Text(
+                        'Search',
+                        style: Theme.of(context).textTheme.displaySmall
+                            ?.copyWith(fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 12),
                       _SearchField(
                         controller: _controller,
                         onSubmitted: _submitSearch,
                         onClear: _clearSearch,
                       ),
                       const SizedBox(height: 8),
-                      _YoutubeLinkField(
-                        controller: _linkController,
-                        onSubmitted: _submitLinkSearch,
-                        onClear: _clearLinkSearch,
+                      AnimatedCrossFade(
+                        duration: const Duration(milliseconds: 220),
+                        crossFadeState:
+                            _showLinkSearch
+                                ? CrossFadeState.showSecond
+                                : CrossFadeState.showFirst,
+                        firstChild: Align(
+                          alignment: Alignment.centerLeft,
+                          child: FilledButton.tonalIcon(
+                            onPressed: _toggleLinkSearch,
+                            icon: const Icon(Icons.link_rounded),
+                            label: const Text('Paste YouTube link'),
+                          ),
+                        ),
+                        secondChild: _YoutubeLinkField(
+                          controller: _linkController,
+                          onSubmitted: _submitLinkSearch,
+                          onClear: _clearLinkSearch,
+                          onCollapse: _toggleLinkSearch,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       _SearchFilters(
@@ -338,7 +373,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             (_linkSearchActive &&
                                 _linkController.text.trim().isNotEmpty);
                         if (!hasQuery) {
-                          return const _SearchDiscovery();
+                          return _SearchDiscovery(onQuery: _searchSuggestion);
                         }
                         return _SearchStatus(
                           icon:
@@ -529,11 +564,13 @@ class _YoutubeLinkField extends StatelessWidget {
     required this.controller,
     required this.onSubmitted,
     required this.onClear,
+    required this.onCollapse,
   });
 
   final TextEditingController controller;
   final VoidCallback onSubmitted;
   final VoidCallback onClear;
+  final VoidCallback onCollapse;
 
   @override
   Widget build(BuildContext context) {
@@ -565,6 +602,11 @@ class _YoutubeLinkField extends StatelessWidget {
                     tooltip: 'Find YouTube track',
                     onPressed: hasText ? onSubmitted : null,
                     icon: const Icon(Icons.arrow_forward_rounded),
+                  ),
+                  IconButton(
+                    tooltip: 'Hide YouTube link field',
+                    onPressed: onCollapse,
+                    icon: const Icon(Icons.keyboard_arrow_up_rounded),
                   ),
                 ],
               );
@@ -663,25 +705,66 @@ class _FilterChipButton extends StatelessWidget {
 }
 
 class _SearchDiscovery extends StatelessWidget {
-  const _SearchDiscovery();
+  const _SearchDiscovery({required this.onQuery});
+
+  final ValueChanged<String> onQuery;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 132),
       children: [
-        Icon(
-          Icons.search_rounded,
-          size: 42,
-          color: AppColors.brightLight.withValues(alpha: 0.58),
-        ),
-        const SizedBox(height: 14),
-        Text('Find a track', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 6),
-        Text(
-          'Search your local library and YouTube Music, or paste a YouTube link.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: AppColors.brightLight.withValues(alpha: 0.72),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceGlass.withValues(alpha: 0.52),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.travel_explore_rounded,
+                size: 42,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Find your next track',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Search your local library and YouTube Music, or explore a mood.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children:
+                    const [
+                      'Chill',
+                      'Focus',
+                      'Workout',
+                      'Night Drive',
+                      'Sad',
+                      'Energy',
+                    ].map((query) {
+                      return ActionChip(
+                        avatar: const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 18,
+                        ),
+                        label: Text(query),
+                        onPressed: () => onQuery(query),
+                      );
+                    }).toList(),
+              ),
+            ],
           ),
         ),
       ],
@@ -713,25 +796,12 @@ class _ResultSection extends StatelessWidget {
           itemCount: songs.length,
           itemBuilder: (context, index) {
             final song = songs[index];
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                color:
-                    song.isYoutube
-                        ? AppColors.surface.withValues(alpha: 0.18)
-                        : Colors.transparent,
-                border: Border(
-                  bottom: BorderSide(
-                    color: AppColors.brightLight.withValues(alpha: 0.04),
-                  ),
-                ),
-              ),
-              child: SongTile(
+            return SongTile(
+              song: song,
+              onTap: () => onTap(song),
+              trailing: _SearchSongMenu(
                 song: song,
-                onTap: () => onTap(song),
-                trailing: _SearchSongMenu(
-                  song: song,
-                  onSelected: (action) => onAction(action, song),
-                ),
+                onSelected: (action) => onAction(action, song),
               ),
             );
           },
@@ -829,12 +899,16 @@ class _SectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 16, 14, 8),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-          color: AppColors.brightLight.withValues(alpha: 0.92),
-          fontWeight: FontWeight.w700,
-        ),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              color: AppColors.brightLight.withValues(alpha: 0.92),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
       ),
     );
   }

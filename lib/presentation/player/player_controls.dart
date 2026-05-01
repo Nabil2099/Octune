@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme/app_colors.dart';
 import '../../core/utils/duration_formatter.dart';
 import '../../providers/now_playing_provider.dart';
 
@@ -26,6 +27,7 @@ class _PlayerProgress extends ConsumerWidget {
       ),
     );
     final notifier = ref.read(nowPlayingProvider.notifier);
+    final colorScheme = Theme.of(context).colorScheme;
 
     final totalMs = nowPlaying.total.inMilliseconds;
     final positionMs = nowPlaying.position.inMilliseconds.clamp(
@@ -35,12 +37,23 @@ class _PlayerProgress extends ConsumerWidget {
 
     return Column(
       children: [
-        Slider(
-          value: positionMs.toDouble(),
-          max: (totalMs == 0 ? 1 : totalMs).toDouble(),
-          onChanged: (value) {
-            notifier.seek(Duration(milliseconds: value.toInt()));
-          },
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: SliderTheme(
+            data: Theme.of(context).sliderTheme.copyWith(
+              activeTrackColor: colorScheme.primary,
+              inactiveTrackColor: AppColors.brightLight.withValues(alpha: 0.12),
+              thumbColor: AppColors.brightLight,
+              trackHeight: 5,
+            ),
+            child: Slider(
+              value: positionMs.toDouble(),
+              max: (totalMs == 0 ? 1 : totalMs).toDouble(),
+              onChanged: (value) {
+                notifier.seek(Duration(milliseconds: value.toInt()));
+              },
+            ),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -94,7 +107,7 @@ class _TransportControls extends ConsumerWidget {
     return Column(
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
             IconButton(
               onPressed: controlsEnabled ? notifier.toggleShuffle : null,
@@ -106,12 +119,19 @@ class _TransportControls extends ConsumerWidget {
                         : null,
               ),
             ),
+            const SizedBox(width: 8),
             IconButton.filled(
               onPressed: controlsEnabled ? notifier.skipPrevious : null,
               icon: const Icon(Icons.skip_previous_rounded),
             ),
+            const SizedBox(width: 10),
             IconButton.filled(
               onPressed: playPauseEnabled ? notifier.togglePlayPause : null,
+              style: IconButton.styleFrom(
+                fixedSize: const Size.square(62),
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              ),
               icon:
                   nowPlaying.isLoadingStream && !nowPlaying.isPlaying
                       ? const SizedBox(
@@ -125,10 +145,12 @@ class _TransportControls extends ConsumerWidget {
                             : Icons.play_arrow_rounded,
                       ),
             ),
+            const SizedBox(width: 10),
             IconButton.filled(
               onPressed: controlsEnabled ? notifier.skipNext : null,
               icon: const Icon(Icons.skip_next_rounded),
             ),
+            const SizedBox(width: 8),
             IconButton(
               onPressed: controlsEnabled ? notifier.cycleRepeat : null,
               icon: Icon(

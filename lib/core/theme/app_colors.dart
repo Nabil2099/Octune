@@ -14,6 +14,27 @@ class AppColors {
   static const surfaceContainer = Color(0xFF1E4D69);
   static const surfaceHigh = Color(0xFF264F6A);
 
-  //Black lol
+  // Semantic surfaces
+  static const backgroundBase = Color(0xFF071925);
+  static const backgroundElevated = Color(0xFF102B3B);
+  static const surfaceGlass = Color(0xCC17384B);
+  static const surfacePressed = Color(0xFF315D78);
+  static const borderSubtle = Color(0x334D91AD);
+
+  // Semantic accents
+  static const accentGradientStart = Color(0xFFD16A82);
+  static const accentGradientEnd = Color(0xFF6FA9C3);
+  static const glowRaspberry = Color(0x66D16A82);
+  static const glowAqua = Color(0x554BADD0);
+
+  // Semantic text
+  static const textMuted = Color(0xFF9FB8C5);
+  static const textFaint = Color(0xFF7191A1);
+
+  // Status
+  static const success = Color(0xFF71D6A0);
+  static const warning = Color(0xFFE7C56F);
+  static const danger = Color(0xFFFF7F8F);
+
   static const black = Color(0xFF000000);
 }

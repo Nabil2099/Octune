@@ -55,28 +55,34 @@ class _SongArtworkState extends ConsumerState<SongArtwork> {
                 : safeThumbnailUrl(rawUrl, client))
             : null;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(widget.borderRadius),
-      child: SizedBox.square(
-        dimension: widget.size,
-        child:
-            hasImage
-                ? CachedNetworkImage(
-                  imageUrl: imageUrl!,
-                  fit: BoxFit.cover,
-                  fadeInDuration: Duration.zero,
-                  fadeOutDuration: Duration.zero,
-                  placeholder: (_, _) => _fallback(),
-                  errorWidget: (_, _, _) {
-                    if (kIsWeb && !_useProxy) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) setState(() => _useProxy = true);
-                      });
-                    }
-                    return _fallback();
-                  },
-                )
-                : _fallback(),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        border: Border.all(color: AppColors.borderSubtle),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        child: SizedBox.square(
+          dimension: widget.size,
+          child:
+              hasImage
+                  ? CachedNetworkImage(
+                    imageUrl: imageUrl!,
+                    fit: BoxFit.cover,
+                    fadeInDuration: Duration.zero,
+                    fadeOutDuration: Duration.zero,
+                    placeholder: (_, _) => _fallback(),
+                    errorWidget: (_, _, _) {
+                      if (kIsWeb && !_useProxy) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) setState(() => _useProxy = true);
+                        });
+                      }
+                      return _fallback();
+                    },
+                  )
+                  : _fallback(),
+        ),
       ),
     );
   }
@@ -88,7 +94,7 @@ class _SongArtworkState extends ConsumerState<SongArtwork> {
         widget.isYoutube
             ? Icons.smart_display_rounded
             : Icons.music_note_rounded,
-        color: AppColors.brightLight,
+        color: Theme.of(context).colorScheme.primary,
         size: widget.iconSize ?? widget.size * 0.5,
       ),
     );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/theme/app_colors.dart';
 import '../../../data/repositories/lyrics_repository.dart';
 import '../../../data/repositories/recent_search_repository.dart';
 import '../../../providers/effects_provider.dart';
@@ -510,9 +511,15 @@ class _SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceGlass.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.borderSubtle),
+      ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
+        padding: const EdgeInsets.fromLTRB(0, 14, 0, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

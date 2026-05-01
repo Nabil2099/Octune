@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/artwork_helper.dart';
 import '../../data/repositories/mixtape_feedback_repository.dart';
@@ -40,7 +41,7 @@ class FullPlayerSheet extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 28),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(maxWidth: 440),
           child: Column(
             children: [
               const SizedBox(height: 10),
@@ -49,7 +50,7 @@ class FullPlayerSheet extends ConsumerWidget {
                 imageUrl: song.thumbnailUrl,
                 isYoutube: song.isYoutube,
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 26),
               Text(
                 song.title,
                 style: Theme.of(
@@ -71,7 +72,7 @@ class FullPlayerSheet extends ConsumerWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -140,7 +141,7 @@ class FullPlayerSheet extends ConsumerWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               const PlayerControls(),
             ],
           ),
@@ -150,50 +151,115 @@ class FullPlayerSheet extends ConsumerWidget {
 
     final content = SafeArea(
       top: false,
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.9,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-          child: Column(
-            children: [
-              Container(
-                width: 42,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.3),
-                ),
-              ),
-              TabBar(
-                tabs: const [
-                  Tab(text: 'Player'),
-                  Tab(text: 'Lyrics'),
-                  Tab(text: 'Queue'),
+      child: Builder(
+        builder: (context) {
+          final colorScheme = Theme.of(context).colorScheme;
+          return SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.92,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 5,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: colorScheme.onSurface.withValues(alpha: 0.28),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Now Playing',
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(color: AppColors.textMuted),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close player',
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceGlass.withValues(alpha: 0.54),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: AppColors.borderSubtle),
+                    ),
+                    child: const TabBar(
+                      tabs: [
+                        Tab(text: 'Player'),
+                        Tab(text: 'Lyrics'),
+                        Tab(text: 'Queue'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Expanded(
+                    child: TabBarView(
+                      children: [
+                        playerTab,
+                        LyricsView(song: song),
+                        const QueuePanel(expanded: true),
+                      ],
+                    ),
+                  ),
                 ],
-                dividerColor: Colors.transparent,
               ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: TabBarView(
-                  children: [
-                    playerTab,
-                    LyricsView(song: song),
-                    const QueuePanel(expanded: true),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
 
+    Widget withBackdrop(Widget child, {Color? seed}) {
+      final accent = seed ?? AppColors.midWater;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              accent.withValues(alpha: 0.26),
+              AppColors.backgroundBase,
+              AppColors.backgroundBase,
+            ],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: -120,
+              left: -80,
+              right: -80,
+              height: 300,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    colors: [
+                      accent.withValues(alpha: 0.22),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            child,
+          ],
+        ),
+      );
+    }
+
     final tabbedContent = DefaultTabController(length: 3, child: content);
 
-    if (!settings.useDynamicColors) return tabbedContent;
+    if (!settings.useDynamicColors) return withBackdrop(tabbedContent);
 
     return FutureBuilder<Color>(
       future: extractDominantColor(song, client: apiClient),
@@ -204,7 +270,7 @@ class FullPlayerSheet extends ConsumerWidget {
               color == null
                   ? buildAppTheme()
                   : buildDynamicThemeFromSeed(color),
-          child: tabbedContent,
+          child: withBackdrop(tabbedContent, seed: color),
         );
       },
     );

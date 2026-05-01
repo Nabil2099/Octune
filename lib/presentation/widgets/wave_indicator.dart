@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
-
 class WaveIndicator extends StatefulWidget {
   const WaveIndicator({super.key, required this.active});
 
@@ -45,8 +43,8 @@ class _WaveIndicatorState extends State<WaveIndicator>
   Widget build(BuildContext context) {
     final color =
         widget.active
-            ? AppColors.raspberry
-            : AppColors.brightLight.withValues(alpha: 0.35);
+            ? Theme.of(context).colorScheme.primary
+            : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35);
 
     return SizedBox(
       width: 16,
