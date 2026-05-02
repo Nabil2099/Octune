@@ -19,7 +19,7 @@ Future<Color> extractDominantColor(Song? song, {ApiClient? client}) async {
   if (song.thumbnailUrl != null) {
     final safeUrl =
         client == null
-            ? song.thumbnailUrl
+            ? highQualityThumbnailUrl(song.thumbnailUrl!)
             : safeThumbnailUrl(song.thumbnailUrl, client);
     if (safeUrl != null) {
       cacheKey = 'thumb:$safeUrl';
