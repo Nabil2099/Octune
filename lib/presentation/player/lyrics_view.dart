@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,9 +9,10 @@ import '../../providers/now_playing_provider.dart';
 import '../../providers/settings_provider.dart';
 
 class LyricsView extends ConsumerWidget {
-  const LyricsView({super.key, required this.song});
+  const LyricsView({super.key, required this.song, this.onSyncedLyricTap});
 
   final Song song;
+  final ValueChanged<Duration>? onSyncedLyricTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -101,15 +100,24 @@ class LyricsView extends ConsumerWidget {
                 title: const Text('Auto-scroll'),
                 value: settings.lyricsAutoScroll,
                 onChanged:
-                    ref
+                    (value) => ref
                         .read(appSettingsProvider.notifier)
-                        .toggleLyricsAutoScroll,
+                        .toggleLyricsAutoScroll(value),
               ),
               Expanded(
                 child: _SyncedLyricsList(
                   lines: entry.syncedLines,
                   activeIndex: activeIndex,
                   autoScroll: settings.lyricsAutoScroll,
+                  onLineTap: (line) {
+                    final position = Duration(milliseconds: line.startMs);
+                    final override = onSyncedLyricTap;
+                    if (override != null) {
+                      override(position);
+                      return;
+                    }
+                    ref.read(nowPlayingProvider.notifier).seekAndPlay(position);
+                  },
                 ),
               ),
             ],
@@ -285,11 +293,13 @@ class _SyncedLyricsList extends StatefulWidget {
     required this.lines,
     required this.activeIndex,
     required this.autoScroll,
+    required this.onLineTap,
   });
 
   final List<SyncedLyricLine> lines;
   final int activeIndex;
   final bool autoScroll;
+  final ValueChanged<SyncedLyricLine> onLineTap;
 
   @override
   State<_SyncedLyricsList> createState() => _SyncedLyricsListState();
@@ -297,44 +307,75 @@ class _SyncedLyricsList extends StatefulWidget {
 
 class _SyncedLyricsListState extends State<_SyncedLyricsList> {
   final _scrollController = ScrollController();
+  final _viewportKey = GlobalKey();
   final _keys = <int, GlobalKey>{};
-  Timer? _scrollDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleAutoScroll();
+  }
 
   @override
   void didUpdateWidget(covariant _SyncedLyricsList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.autoScroll && widget.activeIndex != oldWidget.activeIndex) {
-      _scheduleScroll();
+    if (widget.autoScroll &&
+        (widget.activeIndex != oldWidget.activeIndex ||
+            widget.autoScroll != oldWidget.autoScroll ||
+            widget.lines != oldWidget.lines)) {
+      _scheduleAutoScroll();
     }
   }
 
   @override
   void dispose() {
-    _scrollDebounce?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scheduleScroll() {
-    if (widget.activeIndex < 0) return;
-    _scrollDebounce?.cancel();
-    _scrollDebounce = Timer(const Duration(milliseconds: 180), () {
+  void _scheduleAutoScroll() {
+    if (!widget.autoScroll || widget.activeIndex < 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final context = _keys[widget.activeIndex]?.currentContext;
-      if (context == null) return;
-      Scrollable.ensureVisible(
-        context,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-        alignment: 0.45,
-      );
+      _scrollActiveLineIntoFocus();
     });
+  }
+
+  void _scrollActiveLineIntoFocus() {
+    if (!_scrollController.hasClients) return;
+    final itemContext = _keys[widget.activeIndex]?.currentContext;
+    final viewportContext = _viewportKey.currentContext;
+    if (itemContext == null || viewportContext == null) return;
+
+    final itemBox = itemContext.findRenderObject();
+    final viewportBox = viewportContext.findRenderObject();
+    if (itemBox is! RenderBox || viewportBox is! RenderBox) return;
+    if (!itemBox.hasSize || !viewportBox.hasSize) return;
+
+    final itemTop =
+        itemBox.localToGlobal(Offset.zero, ancestor: viewportBox).dy;
+    final clampedTarget = lyricsAutoScrollTarget(
+      currentOffset: _scrollController.offset,
+      itemTop: itemTop,
+      itemHeight: itemBox.size.height,
+      viewportHeight: viewportBox.size.height,
+      minScrollExtent: _scrollController.position.minScrollExtent,
+      maxScrollExtent: _scrollController.position.maxScrollExtent,
+    );
+
+    if ((clampedTarget - _scrollController.offset).abs() < 1) return;
+    _scrollController.animateTo(
+      clampedTarget,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ListView.builder(
+      key: _viewportKey,
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 44),
       itemCount: widget.lines.length,
@@ -342,24 +383,42 @@ class _SyncedLyricsListState extends State<_SyncedLyricsList> {
         final isActive = index == widget.activeIndex;
         final line = widget.lines[index];
         final key = _keys.putIfAbsent(index, GlobalKey.new);
-        return AnimatedDefaultTextStyle(
+        return InkWell(
           key: key,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          style: (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
-            height: 1.35,
-            fontWeight: isActive ? FontWeight.w800 : FontWeight.w500,
-            color:
-                isActive
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurface.withValues(alpha: 0.55),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Text(line.text, textAlign: TextAlign.center),
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => widget.onLineTap(line),
+          child: AnimatedDefaultTextStyle(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            style: (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
+              height: 1.35,
+              fontWeight: isActive ? FontWeight.w800 : FontWeight.w500,
+              color:
+                  isActive
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.55),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Text(line.text, textAlign: TextAlign.center),
+            ),
           ),
         );
       },
     );
   }
+}
+
+@visibleForTesting
+double lyricsAutoScrollTarget({
+  required double currentOffset,
+  required double itemTop,
+  required double itemHeight,
+  required double viewportHeight,
+  required double minScrollExtent,
+  required double maxScrollExtent,
+}) {
+  final itemCenter = itemTop + itemHeight / 2;
+  final target = currentOffset + itemCenter - viewportHeight * 0.45;
+  return target.clamp(minScrollExtent, maxScrollExtent);
 }

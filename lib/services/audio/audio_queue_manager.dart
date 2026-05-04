@@ -33,7 +33,7 @@ class AudioQueueManager {
   final Set<String> _resolvedIds = {};
 
   /// Tracks indices currently being resolved to prevent duplicate work.
-  final Set<int> _resolvingIndices = {};
+  final Map<int, Future<bool>> _resolvingIndexTasks = {};
   final Set<String> _prefetchingIds = {};
   final Set<String> _prefetchedIds = {};
 
@@ -56,6 +56,7 @@ class AudioQueueManager {
   void _listenToAdvance() {
     _player.currentIndexStream.listen((index) {
       if (index == null || _audioSources.isEmpty) return;
+      unawaited(_resolveCurrentIfNeeded(index));
       if (_player.playing) _prefetchUpcoming(index);
     });
 
@@ -68,7 +69,19 @@ class AudioQueueManager {
   /// Resolves a dummy placeholder to a real stream URL in-place.
   Future<bool> resolveIndex(int index, {bool throwOnError = false}) async {
     if (index < 0 || index >= _audioSources.length) return false;
-    if (_resolvingIndices.contains(index)) return true;
+    final existingTask = _resolvingIndexTasks[index];
+    if (existingTask != null) return existingTask;
+
+    final task = _resolveIndex(index, throwOnError: throwOnError);
+    _resolvingIndexTasks[index] = task;
+    return task.whenComplete(() {
+      if (identical(_resolvingIndexTasks[index], task)) {
+        _resolvingIndexTasks.remove(index);
+      }
+    });
+  }
+
+  Future<bool> _resolveIndex(int index, {required bool throwOnError}) async {
     final watch = Stopwatch()..start();
 
     final source = _audioSources[index] as UriAudioSource;
@@ -79,17 +92,17 @@ class AudioQueueManager {
     final videoId = tag.extras?['youtubeId'] as String?;
     if (videoId == null || source.uri != _dummyUri) return true;
 
-    _resolvingIndices.add(index);
     try {
       final cachedPath = await _cacheService.cachedPathForVideo(videoId);
       if (cachedPath != null) {
         final newSource = AudioSource.uri(Uri.file(cachedPath), tag: tag);
-        if (index < _audioSources.length) {
-          await _player.removeAudioSourceAt(index);
-          _audioSources.removeAt(index);
-          await _player.insertAudioSource(index, newSource);
-          _audioSources.insert(index, newSource);
-        }
+        final replaced = await _replaceSourceIfStillCurrent(
+          index,
+          oldSource: source,
+          newSource: newSource,
+        );
+        if (!replaced) return false;
+        _resolvedIds.add(videoId);
         _debugLog(
           'resolveIndex index=$index id=$videoId cache_hit duration=${watch.elapsedMilliseconds}ms',
         );
@@ -105,13 +118,13 @@ class AudioQueueManager {
       );
 
       // Swap out the dummy for the real stream
-      if (index < _audioSources.length) {
-        await _player.removeAudioSourceAt(index);
-        _audioSources.removeAt(index);
-        await _player.insertAudioSource(index, newSource);
-        _audioSources.insert(index, newSource);
-        _resolvedIds.add(videoId);
-      }
+      final replaced = await _replaceSourceIfStillCurrent(
+        index,
+        oldSource: source,
+        newSource: newSource,
+      );
+      if (!replaced) return false;
+      _resolvedIds.add(videoId);
       _debugLog(
         'resolveIndex index=$index id=$videoId network duration=${watch.elapsedMilliseconds}ms',
       );
@@ -122,8 +135,6 @@ class AudioQueueManager {
       );
       if (throwOnError) rethrow;
       return false;
-    } finally {
-      _resolvingIndices.remove(index);
     }
   }
 
@@ -135,7 +146,7 @@ class AudioQueueManager {
     if (songs.isEmpty) {
       _audioSources.clear();
       _resolvedIds.clear();
-      _resolvingIndices.clear();
+      _resolvingIndexTasks.clear();
       _prefetchingIds.clear();
       _prefetchedIds.clear();
       await _audioHandler.updateQueue(const []);
@@ -149,7 +160,7 @@ class AudioQueueManager {
 
     // Reset state
     _resolvedIds.clear();
-    _resolvingIndices.clear();
+    _resolvingIndexTasks.clear();
     _prefetchingIds.clear();
     _prefetchedIds.clear();
 
@@ -245,7 +256,10 @@ class AudioQueueManager {
 
   Future<void> skipToIndex(int index) async {
     if (index < 0 || index >= _audioSources.length) return;
-    await resolveIndex(index, throwOnError: true);
+    final resolved = await resolveIndex(index, throwOnError: true);
+    if (!resolved) {
+      throw StateError('Could not resolve queue item at index $index.');
+    }
     await _player.seek(Duration.zero, index: index);
     _startPlayback();
     _prefetchUpcoming(index);
@@ -381,6 +395,45 @@ class AudioQueueManager {
     );
   }
 
+  Future<bool> _replaceSourceIfStillCurrent(
+    int index, {
+    required UriAudioSource oldSource,
+    required AudioSource newSource,
+  }) async {
+    if (index < 0 ||
+        index >= _audioSources.length ||
+        !identical(_audioSources[index], oldSource)) {
+      return false;
+    }
+
+    await _player.removeAudioSourceAt(index);
+    _audioSources.removeAt(index);
+    await _player.insertAudioSource(index, newSource);
+    _audioSources.insert(index, newSource);
+    return true;
+  }
+
+  Future<void> _resolveCurrentIfNeeded(int index) async {
+    if (kIsWeb || index < 0 || index >= _audioSources.length) return;
+    final source = _audioSources[index] as UriAudioSource;
+    if (source.uri != _dummyUri) return;
+
+    final tag = source.tag as MediaItem;
+    if (tag.extras?['source'] != SongSource.youtube.name) return;
+
+    final shouldResume =
+        _player.playing ||
+        _player.processingState == ProcessingState.loading ||
+        _player.processingState == ProcessingState.buffering;
+    _debugLog('autoResolveCurrent index=$index');
+    final resolved = await resolveIndex(index);
+    if (!resolved || _player.currentIndex != index || !shouldResume) return;
+
+    await _player.seek(Duration.zero, index: index);
+    _startPlayback();
+    _prefetchUpcoming(index);
+  }
+
   void _startPlayback() {
     final watch = Stopwatch()..start();
     unawaited(
@@ -401,10 +454,10 @@ class AudioQueueManager {
 
   void _prefetchUpcoming(int currentIndex, {int count = 2}) {
     if (kIsWeb || _audioSources.isEmpty) return;
-    final ids = <String>[];
+    final candidates = <({int index, String videoId})>[];
     for (
       var index = currentIndex + 1;
-      index < _audioSources.length && ids.length < count;
+      index < _audioSources.length && candidates.length < count;
       index++
     ) {
       final source = _audioSources[index] as UriAudioSource;
@@ -415,20 +468,32 @@ class AudioQueueManager {
       if (videoId == null ||
           _resolvedIds.contains(videoId) ||
           _prefetchedIds.contains(videoId) ||
-          _prefetchingIds.contains(videoId)) {
+          _prefetchingIds.contains(videoId) ||
+          _resolvingIndexTasks.containsKey(index)) {
         continue;
       }
-      ids.add(videoId);
+      candidates.add((index: index, videoId: videoId));
     }
-    if (ids.isEmpty) return;
+    if (candidates.isEmpty) return;
 
+    final ids = candidates.map((candidate) => candidate.videoId).toList();
     _prefetchingIds.addAll(ids);
     _debugLog('prefetchUpcoming current=$currentIndex ids=${ids.length}');
     unawaited(
-      _ytStreamRepo.prefetchStreamUrls(ids).whenComplete(() {
-        _prefetchingIds.removeAll(ids);
-        _prefetchedIds.addAll(ids);
-      }),
+      Future.wait(
+            candidates.map((candidate) async {
+              final resolved = await resolveIndex(candidate.index);
+              return (videoId: candidate.videoId, resolved: resolved);
+            }),
+          )
+          .then((results) {
+            for (final result in results) {
+              if (result.resolved) _prefetchedIds.add(result.videoId);
+            }
+          })
+          .whenComplete(() {
+            _prefetchingIds.removeAll(ids);
+          }),
     );
   }
 

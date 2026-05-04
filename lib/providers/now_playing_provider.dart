@@ -290,6 +290,17 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     await player.seek(position);
   }
 
+  Future<void> seekAndPlay(Duration position) async {
+    final player = ref.read(audioPlayerProvider);
+    try {
+      _loadingSuppressedUntilPlay = false;
+      await player.seek(position);
+      await player.play();
+    } catch (e) {
+      _showPlaybackError('Could not jump to this lyric.');
+    }
+  }
+
   Future<void> replayCurrent() async {
     if (state.isLoadingStream) return;
     final player = ref.read(audioPlayerProvider);

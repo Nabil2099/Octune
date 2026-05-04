@@ -8,6 +8,9 @@ import 'package:octune/data/models/discovery.dart';
 import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/song.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
+import 'package:octune/presentation/player/mini_player.dart';
+import 'package:octune/providers/lyrics_provider.dart';
+import 'package:octune/providers/now_playing_provider.dart';
 import 'package:octune/providers/search_provider.dart';
 import 'package:octune/providers/settings_provider.dart';
 
@@ -99,6 +102,63 @@ void main() {
     );
   });
 
+  test('Lyrics auto-scroll target centers and clamps active line', () {
+    expect(
+      lyricsAutoScrollTarget(
+        currentOffset: 100,
+        itemTop: 220,
+        itemHeight: 40,
+        viewportHeight: 400,
+        minScrollExtent: 0,
+        maxScrollExtent: 1000,
+      ),
+      160,
+    );
+
+    expect(
+      lyricsAutoScrollTarget(
+        currentOffset: 0,
+        itemTop: 20,
+        itemHeight: 20,
+        viewportHeight: 400,
+        minScrollExtent: 0,
+        maxScrollExtent: 1000,
+      ),
+      0,
+    );
+
+    expect(
+      lyricsAutoScrollTarget(
+        currentOffset: 960,
+        itemTop: 380,
+        itemHeight: 80,
+        viewportHeight: 400,
+        minScrollExtent: 0,
+        maxScrollExtent: 1000,
+      ),
+      1000,
+    );
+  });
+
+  test('Mini player swipe action maps direction and threshold', () {
+    expect(
+      miniPlayerSwipeAction(delta: -80, controlsBlocked: false),
+      MiniPlayerSwipeAction.next,
+    );
+    expect(
+      miniPlayerSwipeAction(delta: 80, controlsBlocked: false),
+      MiniPlayerSwipeAction.previous,
+    );
+    expect(
+      miniPlayerSwipeAction(delta: 20, controlsBlocked: false),
+      MiniPlayerSwipeAction.none,
+    );
+    expect(
+      miniPlayerSwipeAction(delta: -80, controlsBlocked: true),
+      MiniPlayerSwipeAction.none,
+    );
+  });
+
   test('LyricsEntry stale cache logic respects expiry', () {
     final now = DateTime.now().millisecondsSinceEpoch;
     final fresh = LyricsEntry(
@@ -181,5 +241,61 @@ void main() {
 
     expect(find.text('Lyrics Layer is off'), findsOneWidget);
     expect(find.text('Enable Lyrics'), findsOneWidget);
+  });
+
+  testWidgets('LyricsView taps synced line at its timestamp', (tester) async {
+    const song = Song(
+      id: 'yt',
+      title: 'Song',
+      artist: 'Artist',
+      album: 'Album',
+      duration: Duration(minutes: 3),
+      source: SongSource.youtube,
+      youtubeId: 'yt',
+    );
+    final request = LyricsRequest.fromSong(song);
+    const entry = LyricsEntry(
+      songId: 'yt',
+      source: LyricsSource.youtube,
+      status: LyricsStatus.synced,
+      fetchedAt: 1,
+      expiresAt: 9999999999999,
+      syncedLines: [
+        SyncedLyricLine(startMs: 1000, endMs: 2500, text: 'First'),
+        SyncedLyricLine(startMs: 2500, endMs: 5000, text: 'Second'),
+      ],
+    );
+    Duration? tappedPosition;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appSettingsProvider.overrideWithValue(
+            const AppSettingsState(lyricsAutoScroll: false),
+          ),
+          nowPlayingProvider.overrideWithValue(
+            NowPlayingState(
+              song: song,
+              position: Duration(milliseconds: 1200),
+              total: Duration(minutes: 3),
+            ),
+          ),
+          lyricsProvider(request).overrideWith((ref) => entry),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: LyricsView(
+              song: song,
+              onSyncedLyricTap: (position) => tappedPosition = position,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Second'));
+
+    expect(tappedPosition, const Duration(milliseconds: 2500));
   });
 }
