@@ -15,6 +15,7 @@ from fastembed import TextEmbedding
 import numpy as np
 
 from models.schemas import (
+    DiscoveryContext,
     DiscoveryItem,
     DiscoveryRequest,
     DiscoveryResponse,
@@ -205,6 +206,7 @@ def create_discovery(request: DiscoveryRequest) -> DiscoveryResponse:
         candidates=candidates,
         seeds=seeds,
         feedback_by_id=feedback_by_id,
+        context=request.context,
         mode=mode,
         limit=max(6, min(request.limit, 36)),
     )
@@ -303,16 +305,15 @@ def _score_discovery_candidates(
     candidates: list[_DiscoveredCandidate],
     seeds: list[RecommendationSong],
     feedback_by_id: dict[str, RecommendationFeedback],
+    context: DiscoveryContext | None,
     mode: str,
     limit: int,
 ) -> list[DiscoveryItem]:
     candidate_songs = [candidate.song for candidate in candidates]
     candidate_vectors = _encode([_song_text(song) for song in candidate_songs])
-    profile_vectors = _encode([_song_text(song) for song in seeds])
-    profile_weights = np.array(
-        [_profile_weight(song, index) for index, song in enumerate(seeds)],
-        dtype=np.float32,
-    )
+    weighted_profile = _discovery_profile(seeds, context)
+    profile_vectors = _encode([_song_text(song) for song, _ in weighted_profile])
+    profile_weights = np.array([weight for _, weight in weighted_profile], dtype=np.float32)
     profile_vector = (
         candidate_vectors.mean(axis=0)
         if len(profile_vectors) == 0 or float(profile_weights.sum()) == 0
@@ -325,13 +326,15 @@ def _score_discovery_candidates(
         song = candidate.song
         semantic_score = _cosine(profile_vector, candidate_vectors[index])
         feedback_score = _feedback_score(song, feedback_by_id)
+        context_score = _context_score(song, context)
         novelty_score = _novelty_score(song, seed_artists, candidate.depth, mode)
         mode_score = _mode_score(song, semantic_score, candidate.depth, mode)
-        total = semantic_score + feedback_score + novelty_score + mode_score
+        total = semantic_score + feedback_score + context_score + novelty_score + mode_score
         badges = _discovery_badges(
             song=song,
             semantic_score=semantic_score,
             feedback_score=feedback_score,
+            context_score=context_score,
             novelty_score=novelty_score,
             depth=candidate.depth,
             mode=mode,
@@ -340,7 +343,13 @@ def _score_discovery_candidates(
             DiscoveryItem(
                 song=song,
                 score=round(float(total), 4),
-                reason=_discovery_reason(mode, semantic_score, feedback_score, candidate.depth),
+                reason=_discovery_reason(
+                    mode,
+                    semantic_score,
+                    feedback_score,
+                    context_score,
+                    candidate.depth,
+                ),
                 source_seed_id=candidate.source_seed_id,
                 badges=badges,
             )
@@ -348,6 +357,84 @@ def _score_discovery_candidates(
 
     scored.sort(key=lambda item: item.score, reverse=True)
     return _diversify_discovery(scored, limit)
+
+
+def _discovery_profile(
+    seeds: list[RecommendationSong],
+    context: DiscoveryContext | None,
+) -> list[tuple[RecommendationSong, float]]:
+    profile: list[tuple[RecommendationSong, float]] = []
+    seen: set[str] = set()
+
+    def add(song: RecommendationSong, weight: float) -> None:
+        song_id = song.youtube_id or song.id
+        if not song_id or song_id in seen:
+            return
+        if song.source != "youtube":
+            return
+        seen.add(song_id)
+        profile.append((song, weight))
+
+    for index, song in enumerate(seeds[:5]):
+        add(song, max(2.2, 3.0 - index * 0.15))
+
+    if context is None:
+        return profile
+
+    for index, song in enumerate(context.current_queue[:24]):
+        add(song, max(1.35, 2.2 - index * 0.03))
+    for index, song in enumerate(context.favorites[:24]):
+        add(song, max(1.25, 1.9 - index * 0.02))
+    for playlist in context.playlists[:6]:
+        for song in playlist.songs[:12]:
+            add(song, 1.35)
+    for index, song in enumerate(context.recently_played[:20]):
+        add(song, max(1.0, 1.45 - index * 0.025))
+
+    return profile
+
+
+def _context_score(
+    song: RecommendationSong,
+    context: DiscoveryContext | None,
+) -> float:
+    if context is None:
+        return 0.0
+
+    song_id = song.youtube_id or song.id
+    artist = _norm(song.artist)
+    album = _norm(song.album)
+    score = 0.0
+
+    favorite_ids = {item.youtube_id or item.id for item in context.favorites}
+    if song_id in favorite_ids:
+        score += 0.35
+
+    favorite_artists = {_norm(item.artist) for item in context.favorites if _norm(item.artist)}
+    if artist and artist in favorite_artists:
+        score += 0.16
+
+    queue_artists = {_norm(item.artist) for item in context.current_queue if _norm(item.artist)}
+    if artist and artist in queue_artists:
+        score += 0.14
+
+    recent_artists = {_norm(item.artist) for item in context.recently_played if _norm(item.artist)}
+    if artist and artist in recent_artists:
+        score += 0.10
+
+    playlist_artist_hits = 0
+    playlist_album_hits = 0
+    for playlist in context.playlists[:6]:
+        playlist_artists = {_norm(item.artist) for item in playlist.songs if _norm(item.artist)}
+        playlist_albums = {_norm(item.album) for item in playlist.songs if _norm(item.album)}
+        if artist and artist in playlist_artists:
+            playlist_artist_hits += 1
+        if album and album in playlist_albums:
+            playlist_album_hits += 1
+
+    score += min(0.18, playlist_artist_hits * 0.06)
+    score += min(0.10, playlist_album_hits * 0.035)
+    return score
 
 
 def _novelty_score(
@@ -388,6 +475,7 @@ def _discovery_badges(
     song: RecommendationSong,
     semantic_score: float,
     feedback_score: float,
+    context_score: float,
     novelty_score: float,
     depth: int,
     mode: str,
@@ -401,6 +489,8 @@ def _discovery_badges(
         badges.append("deep cut")
     if feedback_score >= 0.12:
         badges.append("liked signal")
+    if context_score >= 0.14:
+        badges.append("library signal")
     if song.artist:
         badges.append("artist trail")
     return badges[:3]
@@ -410,12 +500,15 @@ def _discovery_reason(
     mode: str,
     semantic_score: float,
     feedback_score: float,
+    context_score: float,
     depth: int,
 ) -> str:
     if feedback_score >= 0.12:
         return "boosted by your Mixtape likes"
     if feedback_score <= -0.12:
         return "steering away from skipped tracks"
+    if context_score >= 0.18:
+        return "shaped by your favorites and playlists"
     if mode == "fresh_finds":
         return "new branch from your recent YouTube vibe"
     if mode == "deep_cuts" and depth > 1:
@@ -696,8 +789,25 @@ def _discovery_cache_key(
     )
     exclude_key = "|".join(sorted(request.exclude_ids))
     filters_key = "|".join(f"{key}={value}" for key, value in sorted(request.filters.items()))
-    digest = sha1(f"{feedback_key}:{exclude_key}:{filters_key}".encode("utf-8")).hexdigest()
+    context_key = _discovery_context_cache_key(request.context)
+    digest = sha1(f"{feedback_key}:{exclude_key}:{filters_key}:{context_key}".encode("utf-8")).hexdigest()
     return f"{mode}:{seed_key}:{request.limit}:{digest}"
+
+
+def _discovery_context_cache_key(context: DiscoveryContext | None) -> str:
+    if context is None:
+        return ""
+
+    parts: list[str] = []
+    parts.append("fav=" + ",".join(song.youtube_id or song.id for song in context.favorites[:24]))
+    parts.append("queue=" + ",".join(song.youtube_id or song.id for song in context.current_queue[:24]))
+    parts.append(
+        "recent=" + ",".join(song.youtube_id or song.id for song in context.recently_played[:20])
+    )
+    for playlist in context.playlists[:6]:
+        song_key = ",".join(song.youtube_id or song.id for song in playlist.songs[:12])
+        parts.append(f"playlist={playlist.name}:{song_key}")
+    return "|".join(parts)
 
 
 def _discovery_cache_get(key: str) -> DiscoveryResponse | None:

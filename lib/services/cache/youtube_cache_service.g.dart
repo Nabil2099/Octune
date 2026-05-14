@@ -91,3 +91,45 @@ final class YoutubeCacheStatsProvider
 }
 
 String _$youtubeCacheStatsHash() => r'69fe13404912aef4ae1a08dea75faf976e7a26e0';
+
+@ProviderFor(youtubeDownloadState)
+final youtubeDownloadStateProvider = YoutubeDownloadStateProvider._();
+
+final class YoutubeDownloadStateProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<YoutubeDownloadState>,
+          YoutubeDownloadState,
+          Stream<YoutubeDownloadState>
+        >
+    with
+        $FutureModifier<YoutubeDownloadState>,
+        $StreamProvider<YoutubeDownloadState> {
+  YoutubeDownloadStateProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'youtubeDownloadStateProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$youtubeDownloadStateHash();
+
+  @$internal
+  @override
+  $StreamProviderElement<YoutubeDownloadState> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<YoutubeDownloadState> create(Ref ref) {
+    return youtubeDownloadState(ref);
+  }
+}
+
+String _$youtubeDownloadStateHash() =>
+    r'ea1b7533a39d2f21c78d3fedfffcc8eafbbc155c';

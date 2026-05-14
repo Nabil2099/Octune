@@ -62,7 +62,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                     context: context,
                     isScrollControlled: true,
                     useSafeArea: true,
-                    backgroundColor: colorScheme.surface,
+                    backgroundColor: Colors.transparent,
                     builder: (_) => const FullPlayerSheet(),
                   );
                 },

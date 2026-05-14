@@ -2,6 +2,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../local/database/mixtape_feedback_entity.dart';
 import '../models/discovery.dart';
+import '../models/discovery_context.dart';
 import '../models/song.dart';
 import '../youtube/api_client.dart';
 
@@ -16,20 +17,23 @@ class DiscoveryRepository {
     required DiscoveryMode mode,
     required List<Song> seeds,
     required List<MixtapeFeedbackEntity> feedback,
+    DiscoveryContext? context,
     List<String> excludeIds = const [],
     int limit = 18,
   }) async {
-    final data = await _client.post(
-      '/discovery',
-      data: {
-        'mode': mode.apiValue,
-        'seeds': seeds.map(_songToJson).toList(),
-        'feedback': feedback.map(_feedbackToJson).toList(),
-        'exclude_ids': excludeIds,
-        'limit': limit,
-        'filters': const <String, Object>{},
-      },
-    );
+    final payload = {
+      'mode': mode.apiValue,
+      'seeds': seeds.map(_songToJson).toList(),
+      'feedback': feedback.map(_feedbackToJson).toList(),
+      'exclude_ids': excludeIds,
+      'limit': limit,
+      'filters': const <String, Object>{},
+    };
+    if (context != null && !context.isEmpty) {
+      payload['context'] = context.toJson();
+    }
+
+    final data = await _client.post('/discovery', data: payload);
     return _responseFromJson(data as Map<String, dynamic>);
   }
 

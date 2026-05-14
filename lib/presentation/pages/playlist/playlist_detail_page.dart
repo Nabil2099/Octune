@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -8,6 +9,7 @@ import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/song_provider.dart';
 import '../../../providers/search_provider.dart';
+import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/song_artwork.dart';
 import '../../widgets/song_tile.dart';
 
@@ -24,61 +26,99 @@ class PlaylistDetailPage extends ConsumerWidget {
 
     final playlistAsync = ref.watch(playlistByIdProvider(playlistId));
     final isSystem = playlistAsync.value?.playlist.isSystem ?? false;
+    final downloadableSongs =
+        playlistAsync.value?.songs
+            .map((song) => song.toSong())
+            .where((song) => song.isYoutube)
+            .toList() ??
+        const <Song>[];
+    final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Playlist'),
-        actions:
-            isSystem
-                ? const []
-                : [
-                  IconButton(
-                    onPressed: () async {
-                      final current = playlistAsync.value?.playlist.name ?? '';
-                      final controller = TextEditingController(text: current);
-                      final next = await showDialog<String>(
-                        context: context,
-                        builder:
-                            (context) => AlertDialog(
-                              title: const Text('Rename Playlist'),
-                              content: TextField(controller: controller),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.of(context).pop(),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  onPressed:
-                                      () => Navigator.of(
-                                        context,
-                                      ).pop(controller.text.trim()),
-                                  child: const Text('Save'),
-                                ),
-                              ],
-                            ),
-                      );
-
-                      final newName = (next ?? '').trim();
-                      if (newName.isEmpty) return;
-                      await ref
-                          .read(playlistMutationsProvider.notifier)
-                          .rename(playlistId, newName);
-                      ref.invalidate(playlistByIdProvider(playlistId));
-                    },
-                    icon: const Icon(Icons.edit_rounded),
+        actions: [
+          PopupMenuButton<_PlaylistDownloadAction>(
+            enabled: downloadableSongs.isNotEmpty,
+            tooltip: 'Playlist downloads',
+            icon: const Icon(Icons.download_rounded),
+            onSelected:
+                canDownload
+                    ? (action) => _handleDownloadAction(
+                      context,
+                      ref,
+                      action,
+                      playlistAsync.value?.playlist.name ?? 'Playlist',
+                      downloadableSongs,
+                    )
+                    : null,
+            itemBuilder:
+                (context) => [
+                  PopupMenuItem(
+                    value: _PlaylistDownloadAction.download,
+                    enabled: canDownload,
+                    child: Text(
+                      kIsWeb
+                          ? 'Downloads unavailable on web'
+                          : 'Download playlist',
+                    ),
                   ),
-                  IconButton(
-                    onPressed: () async {
-                      await ref
-                          .read(playlistMutationsProvider.notifier)
-                          .delete(playlistId);
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    icon: const Icon(Icons.delete_outline_rounded),
+                  PopupMenuItem(
+                    value: _PlaylistDownloadAction.remove,
+                    enabled: canDownload,
+                    child: const Text('Remove playlist downloads'),
                   ),
                 ],
+          ),
+          if (!isSystem) ...[
+            IconButton(
+              onPressed: () async {
+                final current = playlistAsync.value?.playlist.name ?? '';
+                final controller = TextEditingController(text: current);
+                final next = await showDialog<String>(
+                  context: context,
+                  builder:
+                      (context) => AlertDialog(
+                        title: const Text('Rename Playlist'),
+                        content: TextField(controller: controller),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('Cancel'),
+                          ),
+                          FilledButton(
+                            onPressed:
+                                () => Navigator.of(
+                                  context,
+                                ).pop(controller.text.trim()),
+                            child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                );
+
+                final newName = (next ?? '').trim();
+                if (newName.isEmpty) return;
+                await ref
+                    .read(playlistMutationsProvider.notifier)
+                    .rename(playlistId, newName);
+                ref.invalidate(playlistByIdProvider(playlistId));
+              },
+              icon: const Icon(Icons.edit_rounded),
+            ),
+            IconButton(
+              onPressed: () async {
+                await ref
+                    .read(playlistMutationsProvider.notifier)
+                    .delete(playlistId);
+                if (context.mounted) {
+                  Navigator.of(context).pop();
+                }
+              },
+              icon: const Icon(Icons.delete_outline_rounded),
+            ),
+          ],
+        ],
       ),
       floatingActionButton:
           isSystem
@@ -207,7 +247,41 @@ class PlaylistDetailPage extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _handleDownloadAction(
+    BuildContext context,
+    WidgetRef ref,
+    _PlaylistDownloadAction action,
+    String playlistName,
+    List<Song> songs,
+  ) async {
+    final service = await ref.read(youtubeCacheServiceProvider.future);
+    switch (action) {
+      case _PlaylistDownloadAction.download:
+        await service.queueDownloads(songs, sourceName: playlistName);
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Queued ${songs.length} playlist songs'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      case _PlaylistDownloadAction.remove:
+        for (final song in songs) {
+          await service.removeCachedSong(song);
+        }
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Removed playlist downloads'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    }
+  }
 }
+
+enum _PlaylistDownloadAction { download, remove }
 
 class _PlaylistSongTile extends ConsumerWidget {
   const _PlaylistSongTile({super.key, required this.song, required this.songs});

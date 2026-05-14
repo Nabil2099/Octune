@@ -19,6 +19,8 @@ import 'track_radio_sheet.dart';
 class FullPlayerSheet extends ConsumerWidget {
   const FullPlayerSheet({super.key});
 
+  static const _sheetRadius = BorderRadius.vertical(top: Radius.circular(30));
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final nowPlaying = ref.watch(
@@ -221,38 +223,43 @@ class FullPlayerSheet extends ConsumerWidget {
 
     Widget withBackdrop(Widget child, {Color? seed}) {
       final accent = seed ?? AppColors.midWater;
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              accent.withValues(alpha: 0.26),
-              AppColors.backgroundBase,
-              AppColors.backgroundBase,
-            ],
+      return ClipRRect(
+        borderRadius: _sheetRadius,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: _sheetRadius,
+            border: Border.all(color: AppColors.borderSubtle),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                accent.withValues(alpha: 0.26),
+                AppColors.backgroundBase,
+                AppColors.backgroundBase,
+              ],
+            ),
           ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              right: -80,
-              height: 300,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    colors: [
-                      accent.withValues(alpha: 0.22),
-                      Colors.transparent,
-                    ],
+          child: Stack(
+            children: [
+              Positioned(
+                top: -120,
+                left: -80,
+                right: -80,
+                height: 300,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        accent.withValues(alpha: 0.22),
+                        Colors.transparent,
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            child,
-          ],
+              child,
+            ],
+          ),
         ),
       );
     }

@@ -123,6 +123,18 @@ class RecommendationFeedback(BaseModel):
     skipped_count: int = 0
 
 
+class DiscoveryPlaylistContext(BaseModel):
+    name: str
+    songs: list[RecommendationSong] = []
+
+
+class DiscoveryContext(BaseModel):
+    favorites: list[RecommendationSong] = []
+    playlists: list[DiscoveryPlaylistContext] = []
+    current_queue: list[RecommendationSong] = []
+    recently_played: list[RecommendationSong] = []
+
+
 class MixtapeRequest(BaseModel):
     seeds: list[RecommendationSong]
     feedback: list[RecommendationFeedback] = []
@@ -133,6 +145,7 @@ class DiscoveryRequest(BaseModel):
     mode: str = "mixtape"
     seeds: list[RecommendationSong]
     feedback: list[RecommendationFeedback] = []
+    context: DiscoveryContext | None = None
     exclude_ids: list[str] = []
     limit: int = 12
     filters: dict[str, str | bool | int | float] = {}

@@ -80,27 +80,44 @@ class TrackRadioSheet extends ConsumerWidget {
                       );
                     }
                     final queue = items.map((item) => item.song).toList();
-                    return ListView.builder(
-                      itemCount: items.length,
-                      itemBuilder: (context, index) {
-                        final item = items[index];
-                        return _TrackRadioTile(
-                          item: item,
-                          isLiked:
-                              likedById[item.song.youtubeId ?? item.song.id] ??
-                              false,
-                          onPlay: () {
-                            ref
-                                .read(nowPlayingProvider.notifier)
-                                .playSong(
-                                  item.song,
-                                  queue,
-                                  origin: PlaybackOrigin.mixtape,
-                                );
-                            Navigator.of(context).pop();
-                          },
-                        );
-                      },
+                    return Column(
+                      children: [
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed:
+                                () => _addAllToQueue(context, ref, queue),
+                            icon: const Icon(Icons.queue_music_rounded),
+                            label: const Text('Add all to queue'),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: ListView.builder(
+                            itemCount: items.length,
+                            itemBuilder: (context, index) {
+                              final item = items[index];
+                              return _TrackRadioTile(
+                                item: item,
+                                isLiked:
+                                    likedById[item.song.youtubeId ??
+                                        item.song.id] ??
+                                    false,
+                                onPlay: () {
+                                  ref
+                                      .read(nowPlayingProvider.notifier)
+                                      .playSong(
+                                        item.song,
+                                        queue,
+                                        origin: PlaybackOrigin.mixtape,
+                                      );
+                                  Navigator.of(context).pop();
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -108,6 +125,25 @@ class TrackRadioSheet extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _addAllToQueue(
+    BuildContext context,
+    WidgetRef ref,
+    List<Song> songs,
+  ) async {
+    final manager = await ref.read(audioQueueManagerProvider.future);
+    final result = await manager.appendDedupedToQueue(songs);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Added ${result.added} songs'
+          '${result.skippedDuplicates > 0 ? ', skipped ${result.skippedDuplicates} duplicates' : ''}',
+        ),
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }

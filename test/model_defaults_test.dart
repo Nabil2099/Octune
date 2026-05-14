@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,7 @@ import 'package:octune/core/utils/youtube_link_parser.dart';
 import 'package:octune/data/local/database/history_entity.dart';
 import 'package:octune/data/local/database/song_entity.dart';
 import 'package:octune/data/models/discovery.dart';
+import 'package:octune/data/models/discovery_context.dart';
 import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/song.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
@@ -13,6 +16,7 @@ import 'package:octune/providers/lyrics_provider.dart';
 import 'package:octune/providers/now_playing_provider.dart';
 import 'package:octune/providers/search_provider.dart';
 import 'package:octune/providers/settings_provider.dart';
+import 'package:octune/services/audio/audio_queue_manager.dart';
 
 void main() {
   test('SongEntity defaults uncached YouTube metadata safely', () {
@@ -213,6 +217,75 @@ void main() {
     );
 
     expect(response.allSongs, [song]);
+  });
+
+  test(
+    'Discovery context serializes favorites, playlists, queue, and recents',
+    () {
+      const song = Song(
+        id: 'yt',
+        title: 'Song',
+        artist: 'Artist',
+        album: 'YouTube',
+        duration: Duration(seconds: 3),
+        source: SongSource.youtube,
+        youtubeId: 'yt',
+        thumbnailUrl: 'https://img.example/yt.jpg',
+      );
+      const context = DiscoveryContext(
+        favorites: [song],
+        playlists: [
+          DiscoveryPlaylistContext(name: 'Drive', songs: [song]),
+        ],
+        currentQueue: [song],
+        recentlyPlayed: [song],
+      );
+
+      final json = context.toJson();
+
+      expect(json['favorites'], isA<List<Object?>>());
+      expect(json['playlists'], isA<List<Object?>>());
+      expect(json['current_queue'], isA<List<Object?>>());
+      expect(json['recently_played'], isA<List<Object?>>());
+      expect(context.cacheKey, contains('yt'));
+    },
+  );
+
+  test('Queue identity dedupes YouTube songs by video id', () {
+    const first = Song(
+      id: 'local-id',
+      title: 'Song',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'video-id',
+    );
+    const second = Song(
+      id: 'video-id',
+      title: 'Song alt',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+    );
+
+    expect(queueIdentityForSong(first), queueIdentityForSong(second));
+  });
+
+  test('Shuffle order pins current item and preserves queue members', () {
+    final order = shuffledOrderPreservingIndex(6, 3, random: Random(4));
+
+    expect(order.first, 3);
+    expect(order.toSet(), {0, 1, 2, 3, 4, 5});
+    expect(order.length, 6);
+  });
+
+  test('Shuffle order clamps invalid current index', () {
+    final order = shuffledOrderPreservingIndex(3, 99, random: Random(1));
+
+    expect(order.first, 2);
+    expect(order.toSet(), {0, 1, 2});
   });
 
   testWidgets('LyricsView shows disabled state without fetching lyrics', (

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -12,6 +13,7 @@ import '../../../providers/history_provider.dart';
 import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/song_provider.dart';
+import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/playlist_card.dart';
 import '../../widgets/song_artwork.dart';
 import '../../widgets/song_tile.dart';
@@ -455,11 +457,35 @@ class _FavoritesTab extends ConsumerWidget {
         if (favorites.isEmpty) {
           return const _CenteredMessage(message: 'No favorite songs yet.');
         }
+        final downloadableSongs =
+            favorites.where((song) => song.isYoutube).toList();
+        final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
         return ListView.builder(
           padding: const EdgeInsets.only(bottom: 120),
-          itemCount: favorites.length,
+          itemCount: favorites.length + 1,
           itemBuilder: (context, index) {
-            final song = favorites[index];
+            if (index == 0) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                child: FilledButton.icon(
+                  onPressed:
+                      canDownload
+                          ? () => _downloadFavorites(
+                            context,
+                            ref,
+                            downloadableSongs,
+                          )
+                          : null,
+                  icon: const Icon(Icons.download_rounded),
+                  label: Text(
+                    kIsWeb
+                        ? 'Downloads unavailable on web'
+                        : 'Download liked songs',
+                  ),
+                ),
+              );
+            }
+            final song = favorites[index - 1];
             return SongTile(
               song: song,
               onTap: () {
@@ -469,6 +495,22 @@ class _FavoritesTab extends ConsumerWidget {
           },
         );
       },
+    );
+  }
+
+  Future<void> _downloadFavorites(
+    BuildContext context,
+    WidgetRef ref,
+    List<Song> songs,
+  ) async {
+    final service = await ref.read(youtubeCacheServiceProvider.future);
+    await service.queueDownloads(songs, sourceName: 'Liked songs');
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Queued ${songs.length} liked songs'),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 }

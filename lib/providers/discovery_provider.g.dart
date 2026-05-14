@@ -87,7 +87,7 @@ final class DiscoveryDashboardProvider
 }
 
 String _$discoveryDashboardHash() =>
-    r'3b487c273cd025cc9935540f3bb08a6bfce1058f';
+    r'5fdb54d25fd67db0e04303916f099c0f5f37af78';
 
 abstract class _$DiscoveryDashboard extends $AsyncNotifier<DiscoveryResponse> {
   FutureOr<DiscoveryResponse> build();
@@ -165,7 +165,7 @@ final class TrackRadioProvider
   }
 }
 
-String _$trackRadioHash() => r'98bd6377413288daaf9e3b96f1c5aa9efcad5e92';
+String _$trackRadioHash() => r'bdb1003a73030450f49b7619e63e42c974108fde';
 
 final class TrackRadioFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<DiscoveryResponse>, Song> {

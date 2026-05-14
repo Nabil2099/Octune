@@ -147,12 +147,6 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     );
 
     _subscriptions.add(
-      player.shuffleModeEnabledStream.listen((shuffled) {
-        state = state.copyWith(isShuffled: shuffled);
-      }),
-    );
-
-    _subscriptions.add(
       player.loopModeStream.listen((mode) {
         final rm = switch (mode) {
           LoopMode.off => PlayerRepeatMode.off,
@@ -237,7 +231,11 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
     _loadingSuppressedUntilPlay = false;
     _setResolvingCurrentStream(song.isYoutube);
-    state = state.copyWith(origin: origin, songStartedAt: DateTime.now());
+    state = state.copyWith(
+      isShuffled: false,
+      origin: origin,
+      songStartedAt: DateTime.now(),
+    );
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
       final index = queueSongs.indexWhere((s) => s.id == song.id);
@@ -373,13 +371,14 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }
 
   Future<void> toggleShuffle() async {
-    final player = ref.read(audioPlayerProvider);
-    final next = !player.shuffleModeEnabled;
-    if (next) {
-      await player.shuffle();
+    final next = !state.isShuffled;
+    try {
+      final queueManager = await ref.read(audioQueueManagerProvider.future);
+      await queueManager.setShuffleEnabled(next);
+      state = state.copyWith(isShuffled: next);
+    } catch (e) {
+      _showPlaybackError('Could not update shuffle.');
     }
-    await player.setShuffleModeEnabled(next);
-    state = state.copyWith(isShuffled: next);
   }
 
   Future<void> cycleRepeat() async {
