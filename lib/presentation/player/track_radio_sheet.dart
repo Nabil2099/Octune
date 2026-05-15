@@ -10,14 +10,21 @@ import '../../providers/discovery_provider.dart';
 import '../../providers/now_playing_provider.dart';
 import '../widgets/song_artwork.dart';
 
-class TrackRadioSheet extends ConsumerWidget {
+class TrackRadioSheet extends ConsumerStatefulWidget {
   const TrackRadioSheet({super.key, required this.song});
 
   final Song song;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final radio = ref.watch(trackRadioProvider(song));
+  ConsumerState<TrackRadioSheet> createState() => _TrackRadioSheetState();
+}
+
+class _TrackRadioSheetState extends ConsumerState<TrackRadioSheet> {
+  bool _addingAll = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final radio = ref.watch(trackRadioProvider(widget.song));
     final feedback = ref.watch(mixtapeFeedbackProvider).value ?? const [];
     final likedById = {for (final item in feedback) item.youtubeId: item.liked};
 
@@ -51,7 +58,7 @@ class TrackRadioSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                song.title,
+                widget.song.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -86,9 +93,19 @@ class TrackRadioSheet extends ConsumerWidget {
                           width: double.infinity,
                           child: FilledButton.icon(
                             onPressed:
-                                () => _addAllToQueue(context, ref, queue),
-                            icon: const Icon(Icons.queue_music_rounded),
-                            label: const Text('Add all to queue'),
+                                _addingAll ? null : () => _addAllToQueue(queue),
+                            icon:
+                                _addingAll
+                                    ? const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                    : const Icon(Icons.queue_music_rounded),
+                            label: Text(
+                              _addingAll ? 'Adding...' : 'Add all to queue',
+                            ),
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -129,23 +146,35 @@ class TrackRadioSheet extends ConsumerWidget {
     );
   }
 
-  Future<void> _addAllToQueue(
-    BuildContext context,
-    WidgetRef ref,
-    List<Song> songs,
-  ) async {
-    final manager = await ref.read(audioQueueManagerProvider.future);
-    final result = await manager.appendDedupedToQueue(songs);
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Added ${result.added} songs'
-          '${result.skippedDuplicates > 0 ? ', skipped ${result.skippedDuplicates} duplicates' : ''}',
+  Future<void> _addAllToQueue(List<Song> songs) async {
+    if (_addingAll) return;
+    setState(() => _addingAll = true);
+    try {
+      final manager = await ref.read(audioQueueManagerProvider.future);
+      final result = await manager.appendDedupedToQueue(songs);
+      if (!mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Added ${result.added} songs'
+            '${result.skippedDuplicates > 0 ? ', skipped ${result.skippedDuplicates} duplicates' : ''}',
+          ),
+          behavior: SnackBarBehavior.floating,
         ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _addingAll = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not add recommendations: $error'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 }
 

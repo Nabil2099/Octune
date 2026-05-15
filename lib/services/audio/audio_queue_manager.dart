@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/utils/media_url_helper.dart';
 import '../../data/models/song.dart';
+import '../../data/youtube/api_exception.dart';
 import '../../data/youtube/api_client.dart';
 import '../../data/youtube/yt_stream_repo.dart';
 import '../cache/youtube_cache_service.dart';
@@ -30,6 +31,13 @@ class QueueMergeResult {
   final int skippedDuplicates;
 }
 
+class _InitialPlaybackSource {
+  const _InitialPlaybackSource({required this.index, this.streamUrl});
+
+  final int index;
+  final String? streamUrl;
+}
+
 String queueIdentityForSong(Song song) {
   if (song.isYoutube) return 'youtube:${song.youtubeId ?? song.id}';
   return 'local:${song.localPath ?? song.id}';
@@ -51,7 +59,10 @@ class AudioQueueManager {
   final Map<String, Future<bool>> _resolvingQueueKeyTasks = {};
   final Set<String> _prefetchingIds = {};
   final Set<String> _prefetchedIds = {};
+  final Set<String> _failedResolveIds = {};
   Future<void> _mutationTail = Future<void>.value();
+  var _queueGeneration = 0;
+  var _isReplacingQueue = false;
 
   AudioQueueManager(
     this._player,
@@ -71,19 +82,26 @@ class AudioQueueManager {
 
   void _listenToAdvance() {
     _player.currentIndexStream.listen((index) {
-      if (index == null || _audioSources.isEmpty) return;
+      if (_isReplacingQueue || index == null || _audioSources.isEmpty) return;
+      if (_player.currentIndex != index) return;
       unawaited(_resolveCurrentIfNeeded(index));
       if (_player.playing) _prefetchUpcoming(index);
     });
 
     _player.playingStream.listen((playing) {
+      if (_isReplacingQueue) return;
       final index = _player.currentIndex;
       if (playing && index != null) _prefetchUpcoming(index);
     });
   }
 
   /// Resolves a dummy placeholder to a real stream URL in-place.
-  Future<bool> resolveIndex(int index, {bool throwOnError = false}) async {
+  Future<bool> resolveIndex(
+    int index, {
+    bool throwOnError = false,
+    int? expectedGeneration,
+  }) async {
+    if (!_isCurrentGeneration(expectedGeneration)) return false;
     if (index < 0 || index >= _audioSources.length) return false;
     final queueKey = _queueKeyForSource(_audioSources[index]);
     if (queueKey == null) return false;
@@ -95,6 +113,7 @@ class AudioQueueManager {
       queueKey,
       initialIndex: index,
       throwOnError: throwOnError,
+      expectedGeneration: expectedGeneration,
     );
     _resolvingQueueKeyTasks[queueKey] = task;
     return task.whenComplete(() {
@@ -108,7 +127,9 @@ class AudioQueueManager {
     String queueKey, {
     required int initialIndex,
     required bool throwOnError,
+    int? expectedGeneration,
   }) async {
+    if (!_isCurrentGeneration(expectedGeneration)) return false;
     final watch = Stopwatch()..start();
 
     final index = _indexForQueueKey(queueKey);
@@ -123,12 +144,14 @@ class AudioQueueManager {
 
     try {
       final cachedPath = await _cacheService.cachedPathForVideo(videoId);
+      if (!_isCurrentGeneration(expectedGeneration)) return false;
       if (cachedPath != null) {
         final newSource = AudioSource.uri(Uri.file(cachedPath), tag: tag);
         final replaced = await _replaceSourceIfStillCurrent(
           queueKey,
           oldSource: source,
           newSource: newSource,
+          expectedGeneration: expectedGeneration,
         );
         if (!replaced) return false;
         _resolvedIds.add(videoId);
@@ -139,6 +162,7 @@ class AudioQueueManager {
       }
 
       final url = await _ytStreamRepo.resolveStreamUrl(videoId);
+      if (!_isCurrentGeneration(expectedGeneration)) return false;
 
       final newSource = AudioSource.uri(
         Uri.parse(url),
@@ -151,6 +175,7 @@ class AudioQueueManager {
         queueKey,
         oldSource: source,
         newSource: newSource,
+        expectedGeneration: expectedGeneration,
       );
       if (!replaced) return false;
       _resolvedIds.add(videoId);
@@ -159,6 +184,7 @@ class AudioQueueManager {
       );
       return true;
     } catch (e) {
+      if (_isUnavailableStreamError(e)) _failedResolveIds.add(videoId);
       _debugLog(
         'resolveIndex index=$initialIndex id=$videoId fail duration=${watch.elapsedMilliseconds}ms error=$e',
       );
@@ -167,7 +193,7 @@ class AudioQueueManager {
     }
   }
 
-  Future<void> loadQueue(
+  Future<int?> loadQueue(
     List<Song> songs, {
     int initialIndex = 0,
     Duration initialPosition = Duration.zero,
@@ -181,7 +207,7 @@ class AudioQueueManager {
     );
   }
 
-  Future<void> _loadQueueLocked(
+  Future<int?> _loadQueueLocked(
     List<Song> songs, {
     int initialIndex = 0,
     Duration initialPosition = Duration.zero,
@@ -192,8 +218,9 @@ class AudioQueueManager {
     await _clearCurrentQueueLocked(handler);
 
     if (songs.isEmpty) {
+      _isReplacingQueue = false;
       handler?.endQueueReplacement();
-      return;
+      return null;
     }
 
     final loadWatch = Stopwatch()..start();
@@ -205,6 +232,7 @@ class AudioQueueManager {
     _resolvingQueueKeyTasks.clear();
     _prefetchingIds.clear();
     _prefetchedIds.clear();
+    _failedResolveIds.clear();
 
     final mediaWatch = Stopwatch()..start();
     final mediaItems = <MediaItem>[];
@@ -226,38 +254,15 @@ class AudioQueueManager {
 
     try {
       // ── Pre-resolve the initial track so playback starts instantly ──
-      final initialSong = songs[safeInitialIndex];
-      String? initialStreamUrl;
-      final initialYoutubeId =
-          initialSong.isYoutube
-              ? initialSong.youtubeId ?? initialSong.id
-              : null;
-      if (initialYoutubeId != null) {
-        final resolveWatch = Stopwatch()..start();
-        try {
-          final cachedPath = await _cacheService.cachedPathForVideo(
-            initialYoutubeId,
-          );
-          if (cachedPath != null) {
-            initialStreamUrl = cachedPath;
-            _debugLog(
-              'loadQueue initialResolve id=$initialYoutubeId cache_hit duration=${resolveWatch.elapsedMilliseconds}ms',
-            );
-          } else {
-            initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
-              initialYoutubeId,
-            );
-            _resolvedIds.add(initialYoutubeId);
-            _debugLog(
-              'loadQueue initialResolve id=$initialYoutubeId network duration=${resolveWatch.elapsedMilliseconds}ms',
-            );
-          }
-        } catch (e) {
-          _debugLog(
-            'loadQueue initialResolve id=$initialYoutubeId fail duration=${resolveWatch.elapsedMilliseconds}ms error=$e',
-          );
-          rethrow; // Let caller handle – can't play without a URL
-        }
+      final initialPlayback = await _resolveInitialPlaybackSource(
+        songs,
+        preferredIndex: safeInitialIndex,
+      );
+      if (initialPlayback.index != safeInitialIndex) {
+        handler?.beginQueueReplacement(
+          mediaItems,
+          pendingItem: mediaItems[initialPlayback.index],
+        );
       }
 
       // ── Build the audio source list ──
@@ -272,9 +277,9 @@ class AudioQueueManager {
           if (videoId != null) _resolvedIds.add(videoId);
         }
 
-        if (i == safeInitialIndex && initialStreamUrl != null) {
+        if (i == initialPlayback.index && initialPlayback.streamUrl != null) {
           audioSources.add(
-            _audioSourceForItem(item, streamUrl: initialStreamUrl),
+            _audioSourceForItem(item, streamUrl: initialPlayback.streamUrl),
           );
         } else {
           audioSources.add(_audioSourceForItem(item));
@@ -289,23 +294,74 @@ class AudioQueueManager {
       final setSourcesWatch = Stopwatch()..start();
       await _player.setAudioSources(
         audioSources,
-        initialIndex: safeInitialIndex,
+        initialIndex: initialPlayback.index,
         initialPosition: initialPosition,
       );
       _debugLog(
         'loadQueue setAudioSources=${setSourcesWatch.elapsedMilliseconds}ms',
       );
       final handlerWatch = Stopwatch()..start();
+      _isReplacingQueue = false;
       handler?.endQueueReplacement();
       if (handler == null) await _audioHandler.updateQueue(mediaItems);
       _debugLog('loadQueue updateQueue=${handlerWatch.elapsedMilliseconds}ms');
       _startPlayback();
-      _prefetchUpcoming(safeInitialIndex);
+      _prefetchUpcoming(initialPlayback.index);
       _debugLog('loadQueue total=${loadWatch.elapsedMilliseconds}ms');
+      return initialPlayback.index;
     } catch (_) {
+      _isReplacingQueue = false;
       handler?.endQueueReplacement();
       rethrow;
     }
+  }
+
+  Future<_InitialPlaybackSource> _resolveInitialPlaybackSource(
+    List<Song> songs, {
+    required int preferredIndex,
+  }) async {
+    final indices = <int>[
+      preferredIndex,
+      for (var index = preferredIndex + 1; index < songs.length; index++) index,
+      for (var index = 0; index < preferredIndex; index++) index,
+    ];
+
+    Object? lastUnavailableError;
+    for (final index in indices) {
+      final song = songs[index];
+      if (!song.isYoutube) return _InitialPlaybackSource(index: index);
+
+      final youtubeId = song.youtubeId ?? song.id;
+      final resolveWatch = Stopwatch()..start();
+      try {
+        final cachedPath = await _cacheService.cachedPathForVideo(youtubeId);
+        if (cachedPath != null) {
+          _resolvedIds.add(youtubeId);
+          _debugLog(
+            'loadQueue initialResolve id=$youtubeId cache_hit duration=${resolveWatch.elapsedMilliseconds}ms',
+          );
+          return _InitialPlaybackSource(index: index, streamUrl: cachedPath);
+        }
+
+        final streamUrl = await _ytStreamRepo.resolveStreamUrl(youtubeId);
+        _resolvedIds.add(youtubeId);
+        _debugLog(
+          'loadQueue initialResolve id=$youtubeId network duration=${resolveWatch.elapsedMilliseconds}ms',
+        );
+        return _InitialPlaybackSource(index: index, streamUrl: streamUrl);
+      } catch (e) {
+        _debugLog(
+          'loadQueue initialResolve id=$youtubeId fail duration=${resolveWatch.elapsedMilliseconds}ms error=$e',
+        );
+        if (!_isUnavailableStreamError(e)) rethrow;
+        _failedResolveIds.add(youtubeId);
+        lastUnavailableError = e;
+      }
+    }
+
+    throw StateError(
+      'No playable YouTube tracks were available. Last error: $lastUnavailableError',
+    );
   }
 
   Future<void> skipToIndex(int index) async {
@@ -543,8 +599,10 @@ class AudioQueueManager {
     String queueKey, {
     required UriAudioSource oldSource,
     required AudioSource newSource,
+    int? expectedGeneration,
   }) {
     return _runQueueMutation(() async {
+      if (!_isCurrentGeneration(expectedGeneration)) return false;
       final index = _indexForQueueKey(queueKey);
       if (index == null || !identical(_audioSources[index], oldSource)) {
         return false;
@@ -585,6 +643,7 @@ class AudioQueueManager {
   }
 
   Future<void> _resolveCurrentIfNeeded(int index) async {
+    if (_isReplacingQueue) return;
     if (kIsWeb || index < 0 || index >= _audioSources.length) return;
     final source = _audioSources[index] as UriAudioSource;
     if (source.uri != _dummyUri) return;
@@ -632,8 +691,9 @@ class AudioQueueManager {
   }
 
   void _prefetchUpcoming(int currentIndex, {int count = 2}) {
-    if (kIsWeb || _audioSources.isEmpty) return;
-    final candidates = <({int index, String videoId})>[];
+    if (_isReplacingQueue || kIsWeb || _audioSources.isEmpty) return;
+    final generation = _queueGeneration;
+    final candidates = <({int index, String queueKey, String videoId})>[];
     for (
       var index = currentIndex + 1;
       index < _audioSources.length && candidates.length < count;
@@ -646,6 +706,7 @@ class AudioQueueManager {
       final videoId = tag.extras?['youtubeId'] as String?;
       if (videoId == null ||
           _resolvedIds.contains(videoId) ||
+          _failedResolveIds.contains(videoId) ||
           _prefetchedIds.contains(videoId) ||
           _prefetchingIds.contains(videoId) ||
           _resolvingQueueKeyTasks.containsKey(
@@ -653,7 +714,9 @@ class AudioQueueManager {
           )) {
         continue;
       }
-      candidates.add((index: index, videoId: videoId));
+      final queueKey = _queueKeyForSource(source);
+      if (queueKey == null) continue;
+      candidates.add((index: index, queueKey: queueKey, videoId: videoId));
     }
     if (candidates.isEmpty) return;
 
@@ -663,11 +726,17 @@ class AudioQueueManager {
     unawaited(
       Future.wait(
             candidates.map((candidate) async {
-              final resolved = await resolveIndex(candidate.index);
+              final resolved = await _resolveQueueKey(
+                candidate.queueKey,
+                initialIndex: candidate.index,
+                throwOnError: false,
+                expectedGeneration: generation,
+              );
               return (videoId: candidate.videoId, resolved: resolved);
             }),
           )
           .then((results) {
+            if (!_isCurrentGeneration(generation)) return;
             for (final result in results) {
               if (result.resolved) _prefetchedIds.add(result.videoId);
             }
@@ -702,6 +771,8 @@ class AudioQueueManager {
   }
 
   Future<void> _clearCurrentQueueLocked(AudioServiceHandler? handler) async {
+    _queueGeneration += 1;
+    _isReplacingQueue = true;
     await _player.stop();
     await _player.clearAudioSources();
     _audioSources.clear();
@@ -709,7 +780,16 @@ class AudioQueueManager {
     _resolvingQueueKeyTasks.clear();
     _prefetchingIds.clear();
     _prefetchedIds.clear();
+    _failedResolveIds.clear();
     if (handler == null) await _audioHandler.updateQueue(const []);
+  }
+
+  bool _isCurrentGeneration(int? generation) {
+    return generation == null || generation == _queueGeneration;
+  }
+
+  bool _isUnavailableStreamError(Object error) {
+    return error is ApiException && error.statusCode == 404;
   }
 
   String? _queueKeyForSource(AudioSource source) {

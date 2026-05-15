@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/discovery.dart';
+import '../../../data/models/playlist.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/mixtape_feedback_repository.dart';
+import '../../../data/repositories/playlist_repository.dart';
 import '../../../providers/audio_provider.dart';
 import '../../../providers/discovery_provider.dart';
 import '../../../providers/history_provider.dart';
@@ -78,14 +80,14 @@ class LibraryPage extends ConsumerWidget {
           ],
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'Mixtape'),
               Tab(text: 'Favorites'),
               Tab(text: 'Playlists'),
+              Tab(text: 'Mixtape'),
             ],
           ),
         ),
         body: const TabBarView(
-          children: [_MixtapeTab(), _FavoritesTab(), _PlaylistsTab()],
+          children: [_FavoritesTab(), _PlaylistsTab(), _MixtapeTab()],
         ),
       ),
     );
@@ -443,6 +445,15 @@ class _DiscoveryTile extends ConsumerWidget {
 
 enum _DiscoveryAction { playNext, addToQueue, notInterested }
 
+enum _FavoriteSongAction {
+  unlike,
+  playNext,
+  addToQueue,
+  addToPlaylist,
+  download,
+  redownload,
+}
+
 class _FavoritesTab extends ConsumerWidget {
   const _FavoritesTab();
 
@@ -491,6 +502,7 @@ class _FavoritesTab extends ConsumerWidget {
               onTap: () {
                 ref.read(nowPlayingProvider.notifier).playSong(song, favorites);
               },
+              onLongPress: () => _showFavoriteActions(context, ref, song),
             );
           },
         );
@@ -511,6 +523,239 @@ class _FavoritesTab extends ConsumerWidget {
         content: Text('Caching ${songs.length} liked songs one by one'),
         behavior: SnackBarBehavior.floating,
       ),
+    );
+  }
+
+  Future<void> _showFavoriteActions(
+    BuildContext context,
+    WidgetRef ref,
+    Song song,
+  ) async {
+    final action = await showModalBottomSheet<_FavoriteSongAction>(
+      context: context,
+      showDragHandle: true,
+      useRootNavigator: true,
+      builder:
+          (context) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                  child: Text(
+                    song.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                _FavoriteActionTile(
+                  icon: Icons.favorite_rounded,
+                  label: 'Unlike',
+                  action: _FavoriteSongAction.unlike,
+                ),
+                _FavoriteActionTile(
+                  icon: Icons.skip_next_rounded,
+                  label: 'Play next',
+                  action: _FavoriteSongAction.playNext,
+                ),
+                _FavoriteActionTile(
+                  icon: Icons.queue_music_rounded,
+                  label: 'Add to queue',
+                  action: _FavoriteSongAction.addToQueue,
+                ),
+                _FavoriteActionTile(
+                  icon: Icons.playlist_add_rounded,
+                  label: 'Add to playlist',
+                  action: _FavoriteSongAction.addToPlaylist,
+                ),
+                if (song.isYoutube && !kIsWeb)
+                  _FavoriteActionTile(
+                    icon:
+                        song.cacheStatus == SongCacheStatus.cached
+                            ? Icons.download_for_offline_rounded
+                            : Icons.download_rounded,
+                    label:
+                        song.cacheStatus == SongCacheStatus.cached
+                            ? 'Redownload'
+                            : 'Download',
+                    action:
+                        song.cacheStatus == SongCacheStatus.cached
+                            ? _FavoriteSongAction.redownload
+                            : _FavoriteSongAction.download,
+                  ),
+              ],
+            ),
+          ),
+    );
+    if (action == null || !context.mounted) return;
+    await _handleFavoriteAction(context, ref, action, song);
+  }
+
+  Future<void> _handleFavoriteAction(
+    BuildContext context,
+    WidgetRef ref,
+    _FavoriteSongAction action,
+    Song song,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    switch (action) {
+      case _FavoriteSongAction.unlike:
+        await ref.read(songSyncProvider.notifier).toggleFavorite(song);
+        _showSnack(messenger, 'Removed "${song.title}" from favorites.');
+      case _FavoriteSongAction.playNext:
+        final manager = await ref.read(audioQueueManagerProvider.future);
+        await manager.playNext(song);
+        _showSnack(messenger, 'Will play "${song.title}" next.');
+      case _FavoriteSongAction.addToQueue:
+        final manager = await ref.read(audioQueueManagerProvider.future);
+        await manager.addToQueue(song);
+        _showSnack(messenger, 'Added "${song.title}" to queue.');
+      case _FavoriteSongAction.addToPlaylist:
+        await _addToPlaylist(context, ref, song);
+      case _FavoriteSongAction.download:
+        final service = await ref.read(youtubeCacheServiceProvider.future);
+        await service.queueDownload(song);
+        _showSnack(messenger, 'Downloading "${song.title}".');
+      case _FavoriteSongAction.redownload:
+        final service = await ref.read(youtubeCacheServiceProvider.future);
+        await service.removeCachedSong(song);
+        await service.queueDownload(song);
+        _showSnack(messenger, 'Redownloading "${song.title}".');
+    }
+  }
+
+  Future<void> _addToPlaylist(
+    BuildContext context,
+    WidgetRef ref,
+    Song song,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repository = ref.read(playlistRepositoryProvider);
+    final playlists =
+        (await repository.getAll())
+            .where((playlist) => !playlist.isSystem)
+            .toList();
+    if (!context.mounted) return;
+
+    int? playlistId;
+    if (playlists.isEmpty) {
+      playlistId = await _createPlaylist(context, ref);
+    } else {
+      playlistId = await _selectPlaylist(context, ref, playlists);
+    }
+    if (playlistId == null) return;
+
+    await ref
+        .read(playlistMutationsProvider.notifier)
+        .addSongModel(playlistId, song);
+    _showSnack(messenger, 'Added "${song.title}" to playlist.');
+  }
+
+  Future<int?> _selectPlaylist(
+    BuildContext context,
+    WidgetRef ref,
+    List<Playlist> playlists,
+  ) {
+    return showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      useRootNavigator: true,
+      builder:
+          (context) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: 12),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                  child: Text(
+                    'Add to playlist',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                ...playlists.map(
+                  (playlist) => ListTile(
+                    leading: const Icon(Icons.queue_music_rounded),
+                    title: Text(playlist.name),
+                    subtitle: Text('${playlist.songIds.length} songs'),
+                    onTap: () => Navigator.of(context).pop(playlist.id),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.playlist_add_rounded),
+                  title: const Text('Create playlist'),
+                  onTap: () async {
+                    final id = await _createPlaylist(context, ref);
+                    if (context.mounted) Navigator.of(context).pop(id);
+                  },
+                ),
+              ],
+            ),
+          ),
+    );
+  }
+
+  Future<int?> _createPlaylist(BuildContext context, WidgetRef ref) async {
+    final controller = TextEditingController();
+    try {
+      final name = await showDialog<String>(
+        context: context,
+        builder:
+            (context) => AlertDialog(
+              title: const Text('Create Playlist'),
+              content: TextField(
+                controller: controller,
+                decoration: const InputDecoration(hintText: 'Playlist name'),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed:
+                      () => Navigator.of(context).pop(controller.text.trim()),
+                  child: const Text('Create'),
+                ),
+              ],
+            ),
+      );
+      final playlistName = (name ?? '').trim();
+      if (playlistName.isEmpty) return null;
+      return ref.read(playlistRepositoryProvider).create(playlistName);
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  void _showSnack(ScaffoldMessengerState messenger, String message) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+}
+
+class _FavoriteActionTile extends StatelessWidget {
+  const _FavoriteActionTile({
+    required this.icon,
+    required this.label,
+    required this.action,
+  });
+
+  final IconData icon;
+  final String label;
+  final _FavoriteSongAction action;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label),
+      onTap: () => Navigator.of(context).pop(action),
     );
   }
 }

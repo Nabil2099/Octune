@@ -249,20 +249,26 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
       final index = queueSongs.indexWhere((s) => s.id == song.id);
 
-      await queueManager.loadQueue(
+      final playedIndex = await queueManager.loadQueue(
         queueSongs,
         initialIndex: index == -1 ? 0 : index,
         initialPosition: initialPosition,
       );
+      final playedSong =
+          playedIndex != null &&
+                  playedIndex >= 0 &&
+                  playedIndex < queueSongs.length
+              ? queueSongs[playedIndex]
+              : song;
       _debugLog(
-        'playSong loadQueue done id=${song.id} duration=${watch.elapsedMilliseconds}ms',
+        'playSong loadQueue done id=${playedSong.id} duration=${watch.elapsedMilliseconds}ms',
       );
       final historyRepo = ref.read(historyRepositoryProvider);
-      await historyRepo.recordPlay(song);
+      await historyRepo.recordPlay(playedSong);
       unawaited(
         ref
             .read(smartDownloadsProvider.notifier)
-            .cacheRecentlyPlayedIfNeeded(song),
+            .cacheRecentlyPlayedIfNeeded(playedSong),
       );
     } catch (e) {
       _debugLog(

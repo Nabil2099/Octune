@@ -9,10 +9,17 @@ import 'wave_indicator.dart';
 import 'yt_badge.dart';
 
 class SongTile extends ConsumerWidget {
-  const SongTile({super.key, required this.song, this.onTap, this.trailing});
+  const SongTile({
+    super.key,
+    required this.song,
+    this.onTap,
+    this.onLongPress,
+    this.trailing,
+  });
 
   final Song song;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final Widget? trailing;
 
   @override
@@ -44,6 +51,7 @@ class SongTile extends ConsumerWidget {
       ),
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(18),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
