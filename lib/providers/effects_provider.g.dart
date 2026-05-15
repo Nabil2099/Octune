@@ -48,4 +48,4 @@ final class AudioEffectsProvider
   }
 }
 
-String _$audioEffectsHash() => r'61049d55b0e885b0f49f5d50a2d9010a69d4af68';
+String _$audioEffectsHash() => r'f3b5a33f289e42b7bb9688b115f242180204cefc';

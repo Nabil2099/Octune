@@ -156,23 +156,6 @@ class PlayerToolsSheet extends ConsumerWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    SwitchListTile(
-                      value: settings.equalizerEnabled,
-                      onChanged:
-                          effects.isEqualizerSupported
-                              ? (enabled) async {
-                                settingsNotifier.toggleEqualizer(enabled);
-                                await effects.setEqualizerEnabled(enabled);
-                              }
-                              : null,
-                      title: const Text('Equalizer'),
-                      subtitle: Text(
-                        effects.isEqualizerSupported
-                            ? 'Use Android system audio effects.'
-                            : 'Unavailable on this device.',
-                      ),
-                    ),
                   ],
                 ),
               ),

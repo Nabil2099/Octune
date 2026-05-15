@@ -1,30 +1,17 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import 'audio_provider.dart';
+import '../features/audio/application/octune_queue_controller.dart';
+import '../features/audio/domain/entities/octune_track.dart';
 
 part 'queue_provider.g.dart';
 
 @riverpod
-Stream<List<MediaItem>> queueItems(Ref ref) async* {
-  final handler = await ref.watch(audioHandlerProvider.future);
-  yield* handler.queue;
+List<OctuneTrack> queueItems(Ref ref) {
+  return ref.watch(octuneQueueControllerProvider).playQueue;
 }
 
 @riverpod
-Stream<int?> currentQueueIndex(Ref ref) {
-  final player = ref.watch(audioPlayerProvider);
-  return player.sequenceStateStream.map((sequenceState) {
-    final currentSource = sequenceState.currentSource;
-    final effectiveSequence = sequenceState.effectiveSequence;
-    if (currentSource == null || effectiveSequence.isEmpty) return null;
-    final currentQueueKey =
-        (currentSource.tag as MediaItem?)?.extras?['queueKey'] as String?;
-    return effectiveSequence.indexWhere((source) {
-      if (identical(source, currentSource)) return true;
-      if (currentQueueKey == null) return false;
-      final item = source.tag as MediaItem?;
-      return item?.extras?['queueKey'] == currentQueueKey;
-    });
-  });
+int? currentQueueIndex(Ref ref) {
+  final index = ref.watch(octuneQueueControllerProvider).currentIndex;
+  return index == -1 ? null : index;
 }

@@ -1,13 +1,15 @@
 import 'dart:async';
 
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../data/repositories/mixtape_feedback_repository.dart';
-import '../data/repositories/history_repository.dart';
 import '../data/models/song.dart';
+import '../data/repositories/history_repository.dart';
+import '../data/repositories/mixtape_feedback_repository.dart';
+import '../features/audio/application/octune_queue_controller.dart';
+import '../features/audio/domain/entities/octune_queue_state.dart';
+import '../features/audio/domain/enums/repeat_mode.dart';
+import '../features/audio/infrastructure/octune_audio_service_handler.dart';
 import 'audio_provider.dart';
 import 'smart_downloads_provider.dart';
 
@@ -79,148 +81,18 @@ enum PlaybackOrigin { normal, mixtape }
 
 @Riverpod(keepAlive: true)
 class NowPlayingNotifier extends _$NowPlayingNotifier {
-  bool _bound = false;
-  bool _resolvingCurrentStream = false;
-  bool _loadingSuppressedUntilPlay = false;
+  PlaybackOrigin _origin = PlaybackOrigin.normal;
+  DateTime? _songStartedAt;
   String? _lastRecordedEarlyExitToken;
   DateTime? _lastProgressSavedAt;
-  final List<StreamSubscription<dynamic>> _subscriptions = [];
 
   @override
   NowPlayingState build() {
-    if (!_bound) {
-      _bindPlayerStreams();
-      _bound = true;
-    }
-
-    ref.onDispose(() async {
-      await _saveCurrentProgress();
-      for (final s in _subscriptions) {
-        await s.cancel();
-      }
-      _subscriptions.clear();
-      _bound = false;
+    ref.listen(octuneQueueControllerProvider, _onQueueChanged);
+    ref.onDispose(() {
+      unawaited(_saveCurrentProgress());
     });
-
-    return NowPlayingState();
-  }
-
-  void _bindPlayerStreams() {
-    final player = ref.read(audioPlayerProvider);
-
-    _subscriptions.add(
-      player.positionStream.listen((pos) {
-        state = state.copyWith(position: pos);
-        final now = DateTime.now();
-        if (state.isPlaying &&
-            (_lastProgressSavedAt == null ||
-                now.difference(_lastProgressSavedAt!) >=
-                    const Duration(seconds: 10))) {
-          _lastProgressSavedAt = now;
-          unawaited(_saveCurrentProgress());
-        }
-      }),
-    );
-
-    _subscriptions.add(
-      player.playingStream.listen((playing) {
-        state = state.copyWith(isPlaying: playing);
-        if (playing) {
-          _loadingSuppressedUntilPlay = false;
-        } else {
-          _resolvingCurrentStream = false;
-          _loadingSuppressedUntilPlay = true;
-        }
-        _syncLoadingFromPlayer();
-      }),
-    );
-
-    _subscriptions.add(
-      player.processingStateStream.listen((processingState) {
-        if (processingState == ProcessingState.ready ||
-            processingState == ProcessingState.completed ||
-            processingState == ProcessingState.idle) {
-          _resolvingCurrentStream = false;
-        }
-        _syncLoadingFromPlayer(processingState: processingState);
-      }),
-    );
-
-    _subscriptions.add(
-      player.shuffleModeEnabledStream.listen((shuffled) {
-        state = state.copyWith(isShuffled: shuffled);
-      }),
-    );
-
-    _subscriptions.add(
-      player.loopModeStream.listen((mode) {
-        final rm = switch (mode) {
-          LoopMode.off => PlayerRepeatMode.off,
-          LoopMode.one => PlayerRepeatMode.one,
-          LoopMode.all => PlayerRepeatMode.all,
-        };
-        state = state.copyWith(repeat: rm);
-      }),
-    );
-
-    _subscriptions.add(
-      player.playbackEventStream.listen(
-        (event) {},
-        onError: (Object e, StackTrace stackTrace) {
-          _showPlaybackError('Playback error: $e');
-        },
-      ),
-    );
-
-    ref.watch(audioHandlerProvider.future).then((handler) {
-      _subscriptions.add(
-        handler.mediaItem.listen((item) {
-          if (item == null) return;
-          final sourceStr = item.extras?['source'];
-          final source =
-              sourceStr == 'youtube' ? SongSource.youtube : SongSource.local;
-
-          // Only use artUri as fallback if it's a network URL (not file://)
-          final rawThumbnail = item.extras?['thumbnailUrl'] as String?;
-          final artUriFallback = item.artUri;
-          final thumbnailUrl =
-              rawThumbnail ??
-              (artUriFallback != null &&
-                      artUriFallback.scheme.startsWith('http')
-                  ? artUriFallback.toString()
-                  : null);
-
-          final song = Song(
-            id: item.id,
-            title: item.title,
-            artist: item.artist ?? 'Unknown',
-            album: item.album ?? 'Unknown',
-            duration: item.duration ?? Duration.zero,
-            source: source,
-            localPath: item.extras?['localPath'],
-            youtubeId: item.extras?['youtubeId'],
-            thumbnailUrl: thumbnailUrl,
-          );
-
-          final isNewSong = state.song?.id != song.id;
-          if (isNewSong) {
-            unawaited(_recordMixtapeEarlyExitIfNeeded(nextSongId: song.id));
-            unawaited(
-              ref
-                  .read(smartDownloadsProvider.notifier)
-                  .cacheRecentlyPlayedIfNeeded(song),
-            );
-          }
-
-          state = state.copyWith(
-            song: song,
-            total: item.duration ?? Duration.zero,
-            songStartedAt: isNewSong ? DateTime.now() : state.songStartedAt,
-          );
-          _syncLoadingFromPlayer();
-        }),
-      );
-    });
+    return _fromQueueState(ref.watch(octuneQueueControllerProvider));
   }
 
   Future<void> playSong(
@@ -235,97 +107,64 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     );
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
-    _loadingSuppressedUntilPlay = false;
-    _setResolvingCurrentStream(song.isYoutube);
-    state = state.copyWith(
-      song: song,
-      position: initialPosition,
-      total: song.duration,
-      isShuffled: false,
-      origin: origin,
-      songStartedAt: DateTime.now(),
-    );
+    _origin = origin;
+    _songStartedAt = DateTime.now();
     try {
-      final queueManager = await ref.read(audioQueueManagerProvider.future);
       final index = queueSongs.indexWhere((s) => s.id == song.id);
-
-      final playedIndex = await queueManager.loadQueue(
-        queueSongs,
-        initialIndex: index == -1 ? 0 : index,
-        initialPosition: initialPosition,
-      );
+      await ref
+          .read(octuneQueueControllerProvider.notifier)
+          .setSongQueue(
+            queueSongs,
+            startIndex: index == -1 ? 0 : index,
+            initialPosition: initialPosition,
+          );
       final playedSong =
-          playedIndex != null &&
-                  playedIndex >= 0 &&
-                  playedIndex < queueSongs.length
-              ? queueSongs[playedIndex]
-              : song;
-      _debugLog(
-        'playSong loadQueue done id=${playedSong.id} duration=${watch.elapsedMilliseconds}ms',
-      );
-      final historyRepo = ref.read(historyRepositoryProvider);
-      await historyRepo.recordPlay(playedSong);
+          ref.read(octuneQueueControllerProvider).currentTrack?.toSong() ??
+          song;
+      await ref.read(historyRepositoryProvider).recordPlay(playedSong);
       unawaited(
         ref
             .read(smartDownloadsProvider.notifier)
             .cacheRecentlyPlayedIfNeeded(playedSong),
       );
-    } catch (e) {
       _debugLog(
-        'playSong fail id=${song.id} duration=${watch.elapsedMilliseconds}ms error=$e',
+        'playSong done id=${playedSong.id} duration=${watch.elapsedMilliseconds}ms',
       );
-      _showPlaybackError('Could not play "${song.title}".');
-      final player = ref.read(audioPlayerProvider);
-      await player.stop();
-      _setResolvingCurrentStream(false);
+    } catch (error) {
+      _debugLog(
+        'playSong fail id=${song.id} duration=${watch.elapsedMilliseconds}ms error=$error',
+      );
+      await ref.read(octuneQueueControllerProvider.notifier).stop();
     }
   }
 
   Future<void> togglePlayPause() async {
-    final player = ref.read(audioPlayerProvider);
-    if (state.isLoadingStream && !player.playing) return;
+    final queue = ref.read(octuneQueueControllerProvider);
+    if (queue.isLoading) return;
     try {
-      if (player.playing) {
-        _setResolvingCurrentStream(false);
+      if (queue.isPlaying) {
         await _saveCurrentProgress();
-        await player.pause();
+        await ref.read(octuneQueueControllerProvider.notifier).pause();
       } else {
-        _loadingSuppressedUntilPlay = false;
-        await player.play();
+        await ref.read(octuneQueueControllerProvider.notifier).play();
       }
-    } catch (e) {
+    } catch (_) {
       _showPlaybackError('Could not update playback.');
     }
   }
 
-  Future<void> seek(Duration position) async {
-    final player = ref.read(audioPlayerProvider);
-    await player.seek(position);
+  Future<void> seek(Duration position) {
+    return ref.read(octuneQueueControllerProvider.notifier).seek(position);
   }
 
-  Future<void> seekAndPlay(Duration position) async {
-    final player = ref.read(audioPlayerProvider);
-    try {
-      _loadingSuppressedUntilPlay = false;
-      await player.seek(position);
-      await player.play();
-    } catch (e) {
-      _showPlaybackError('Could not jump to this lyric.');
-    }
+  Future<void> seekAndPlay(Duration position) {
+    return ref
+        .read(octuneQueueControllerProvider.notifier)
+        .seekAndPlay(position);
   }
 
-  Future<void> replayCurrent() async {
-    if (state.isLoadingStream) return;
-    final player = ref.read(audioPlayerProvider);
-    try {
-      _setResolvingCurrentStream(false);
-      _loadingSuppressedUntilPlay = false;
-      await player.seek(Duration.zero);
-      await player.play();
-    } catch (e) {
-      _showPlaybackError('Could not replay this track.');
-      _setResolvingCurrentStream(false);
-    }
+  Future<void> replayCurrent() {
+    return ref.read(octuneQueueControllerProvider.notifier).replayCurrent();
   }
 
   Future<void> skipNext() async {
@@ -333,16 +172,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
     try {
-      final queueManager = await ref.read(audioQueueManagerProvider.future);
-      final player = ref.read(audioPlayerProvider);
-      final nextIndex = player.nextIndex;
-      final nextIsYoutube = _isQueueItemYoutube(nextIndex);
-      _loadingSuppressedUntilPlay = false;
-      _setResolvingCurrentStream(nextIsYoutube);
-      await queueManager.skipNext();
-    } catch (e) {
+      await ref.read(octuneQueueControllerProvider.notifier).next();
+    } catch (_) {
       _showPlaybackError('Could not play the next track.');
-      _setResolvingCurrentStream(false);
     }
   }
 
@@ -351,16 +183,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded();
     try {
-      final queueManager = await ref.read(audioQueueManagerProvider.future);
-      final player = ref.read(audioPlayerProvider);
-      final previousIndex = player.previousIndex;
-      final previousIsYoutube = _isQueueItemYoutube(previousIndex);
-      _loadingSuppressedUntilPlay = false;
-      _setResolvingCurrentStream(previousIsYoutube);
-      await queueManager.skipPrevious();
-    } catch (e) {
+      await ref.read(octuneQueueControllerProvider.notifier).previous();
+    } catch (_) {
       _showPlaybackError('Could not play the previous track.');
-      _setResolvingCurrentStream(false);
     }
   }
 
@@ -371,93 +196,83 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }) async {
     if (state.isLoadingStream) return;
     if (state.song?.id == nextSongId) return;
-
     await _saveCurrentProgress();
     await _recordMixtapeEarlyExitIfNeeded(nextSongId: nextSongId);
-    _loadingSuppressedUntilPlay = false;
-    _setResolvingCurrentStream(isYoutube);
     try {
-      final queueManager = await ref.read(audioQueueManagerProvider.future);
-      await queueManager.skipToIndex(index);
-    } catch (e) {
+      await ref.read(octuneQueueControllerProvider.notifier).skipToIndex(index);
+    } catch (_) {
       _showPlaybackError('Could not play this queued track.');
-      _setResolvingCurrentStream(false);
     }
   }
 
-  Future<void> toggleShuffle() async {
-    final next = !state.isShuffled;
-    try {
-      final queueManager = await ref.read(audioQueueManagerProvider.future);
-      await queueManager.setShuffleEnabled(next);
-    } catch (e) {
-      _showPlaybackError('Could not update shuffle.');
-    }
+  Future<void> toggleShuffle() {
+    return ref.read(octuneQueueControllerProvider.notifier).toggleShuffle();
   }
 
   Future<void> cycleRepeat() async {
-    final player = ref.read(audioPlayerProvider);
-    final next = switch (player.loopMode) {
-      LoopMode.off => LoopMode.one,
-      LoopMode.one => LoopMode.all,
-      LoopMode.all => LoopMode.off,
+    final current = ref.read(octuneQueueControllerProvider).repeatMode;
+    final next = switch (current) {
+      OctuneRepeatMode.off => OctuneRepeatMode.one,
+      OctuneRepeatMode.one => OctuneRepeatMode.all,
+      OctuneRepeatMode.all => OctuneRepeatMode.off,
     };
-    await player.setLoopMode(next);
+    await ref.read(octuneQueueControllerProvider.notifier).setRepeatMode(next);
   }
 
-  void _showPlaybackError(String message) {
-    _resolvingCurrentStream = false;
-    _loadingSuppressedUntilPlay = true;
-    state = state.copyWith(playbackError: message, isLoadingStream: false);
-    Future.delayed(const Duration(seconds: 4), () {
-      if (_bound) state = state.copyWith(playbackError: null);
-    });
-  }
+  void _onQueueChanged(OctuneQueueState? previous, OctuneQueueState next) {
+    unawaited(_syncAudioService(next));
+    final previousId = previous?.currentTrack?.id;
+    final nextTrack = next.currentTrack;
+    if (nextTrack == null || nextTrack.id == previousId) return;
 
-  void _setResolvingCurrentStream(bool resolving) {
-    _resolvingCurrentStream = resolving;
-    _syncLoadingFromPlayer();
-  }
-
-  void _syncLoadingFromPlayer({ProcessingState? processingState}) {
-    if (!_bound) return;
-    final player = ref.read(audioPlayerProvider);
-    final nextLoading = _shouldShowLoading(
-      processingState ?? player.processingState,
-      resolvingStream: _resolvingCurrentStream,
-      isPlaying: player.playing,
-      suppressUntilPlay: _loadingSuppressedUntilPlay,
+    _songStartedAt = DateTime.now();
+    final song = nextTrack.toSong();
+    unawaited(
+      ref
+          .read(smartDownloadsProvider.notifier)
+          .cacheRecentlyPlayedIfNeeded(song),
     );
-    if (state.isLoadingStream != nextLoading) {
-      _debugLog(
-        'loading ${state.isLoadingStream} -> $nextLoading '
-        'song=${state.song?.id} processing=${(processingState ?? player.processingState).name} '
-        'playing=${player.playing} resolving=$_resolvingCurrentStream',
-      );
-      state = state.copyWith(isLoadingStream: nextLoading);
+  }
+
+  Future<void> _syncAudioService(OctuneQueueState queueState) async {
+    final handler = await ref.read(audioHandlerProvider.future);
+    if (handler is OctuneAudioServiceHandler) {
+      handler.sync(queueState);
     }
   }
 
-  bool _shouldShowLoading(
-    ProcessingState processingState, {
-    required bool resolvingStream,
-    required bool isPlaying,
-    required bool suppressUntilPlay,
-  }) {
-    if (isPlaying || processingState == ProcessingState.ready) return false;
-    if (suppressUntilPlay) return false;
-    return resolvingStream ||
-        processingState == ProcessingState.loading ||
-        processingState == ProcessingState.buffering;
+  NowPlayingState _fromQueueState(OctuneQueueState queue) {
+    return NowPlayingState(
+      song: queue.currentTrack?.toSong(),
+      position: queue.position,
+      total:
+          queue.duration ??
+          queue.currentTrack?.duration ??
+          queue.currentTrack?.toSong().duration ??
+          Duration.zero,
+      isPlaying: queue.isPlaying,
+      isShuffled: queue.shuffleEnabled,
+      repeat: _repeatModeFromQueue(queue.repeatMode),
+      isLoadingStream: queue.isLoading,
+      playbackError: queue.error == null ? null : 'Could not play this track.',
+      origin: _origin,
+      songStartedAt: _songStartedAt,
+    );
   }
 
-  bool _isQueueItemYoutube(int? index) {
-    if (index == null) return false;
-    final sequence = ref.read(audioPlayerProvider).sequence;
-    if (index < 0 || index >= sequence.length) return false;
-    final item = sequence[index].tag;
-    return item is MediaItem &&
-        item.extras?['source'] == SongSource.youtube.name;
+  PlayerRepeatMode _repeatModeFromQueue(OctuneRepeatMode mode) {
+    return switch (mode) {
+      OctuneRepeatMode.off => PlayerRepeatMode.off,
+      OctuneRepeatMode.one => PlayerRepeatMode.one,
+      OctuneRepeatMode.all => PlayerRepeatMode.all,
+    };
+  }
+
+  void _showPlaybackError(String message) {
+    state = state.copyWith(playbackError: message, isLoadingStream: false);
+    Future.delayed(const Duration(seconds: 4), () {
+      state = state.copyWith(playbackError: null);
+    });
   }
 
   Future<void> _recordMixtapeEarlyExitIfNeeded({String? nextSongId}) async {
@@ -489,6 +304,12 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   Future<void> _saveCurrentProgress() async {
     final song = state.song;
     if (song == null || state.position <= Duration.zero) return;
+    final now = DateTime.now();
+    if (_lastProgressSavedAt != null &&
+        now.difference(_lastProgressSavedAt!) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastProgressSavedAt = now;
     final total = state.total > Duration.zero ? state.total : song.duration;
     await ref
         .read(historyRepositoryProvider)

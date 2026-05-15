@@ -15,11 +15,11 @@ final queueItemsProvider = QueueItemsProvider._();
 final class QueueItemsProvider
     extends
         $FunctionalProvider<
-          AsyncValue<List<MediaItem>>,
-          List<MediaItem>,
-          Stream<List<MediaItem>>
+          List<OctuneTrack>,
+          List<OctuneTrack>,
+          List<OctuneTrack>
         >
-    with $FutureModifier<List<MediaItem>>, $StreamProvider<List<MediaItem>> {
+    with $Provider<List<OctuneTrack>> {
   QueueItemsProvider._()
     : super(
         from: null,
@@ -36,24 +36,32 @@ final class QueueItemsProvider
 
   @$internal
   @override
-  $StreamProviderElement<List<MediaItem>> $createElement(
+  $ProviderElement<List<OctuneTrack>> $createElement(
     $ProviderPointer pointer,
-  ) => $StreamProviderElement(pointer);
+  ) => $ProviderElement(pointer);
 
   @override
-  Stream<List<MediaItem>> create(Ref ref) {
+  List<OctuneTrack> create(Ref ref) {
     return queueItems(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<OctuneTrack> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<OctuneTrack>>(value),
+    );
   }
 }
 
-String _$queueItemsHash() => r'84a30ba9110fc46aada8fcccbb0ccca56ffbaa0c';
+String _$queueItemsHash() => r'f7bf171668330545d6132bd0849f3b9aaf671515';
 
 @ProviderFor(currentQueueIndex)
 final currentQueueIndexProvider = CurrentQueueIndexProvider._();
 
 final class CurrentQueueIndexProvider
-    extends $FunctionalProvider<AsyncValue<int?>, int?, Stream<int?>>
-    with $FutureModifier<int?>, $StreamProvider<int?> {
+    extends $FunctionalProvider<int?, int?, int?>
+    with $Provider<int?> {
   CurrentQueueIndexProvider._()
     : super(
         from: null,
@@ -70,13 +78,21 @@ final class CurrentQueueIndexProvider
 
   @$internal
   @override
-  $StreamProviderElement<int?> $createElement($ProviderPointer pointer) =>
-      $StreamProviderElement(pointer);
+  $ProviderElement<int?> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
 
   @override
-  Stream<int?> create(Ref ref) {
+  int? create(Ref ref) {
     return currentQueueIndex(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(int? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<int?>(value),
+    );
   }
 }
 
-String _$currentQueueIndexHash() => r'15744f80e168e76031b6e99fb83783dfb7e8d535';
+String _$currentQueueIndexHash() => r'1d6da483f3fdeb30f7ccb504c80b6a6ed2ca0c1f';

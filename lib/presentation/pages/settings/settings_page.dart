@@ -19,16 +19,6 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final settings = ref.read(appSettingsProvider);
-      final effects = ref.read(audioEffectsProvider);
-      effects.setEqualizerEnabled(settings.equalizerEnabled);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
@@ -203,67 +193,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          if (effects.isEqualizerSupported)
-            FutureBuilder(
-              future: effects.equalizer.parameters,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done ||
-                    snapshot.hasError ||
-                    !snapshot.hasData) {
-                  return const SizedBox.shrink();
-                }
-
-                final params = snapshot.data!;
-                return _SettingsSection(
-                  title: 'Equalizer',
-                  trailing: Switch(
-                    value: settings.equalizerEnabled,
-                    onChanged: (enabled) async {
-                      settingsNotifier.toggleEqualizer(enabled);
-                      await effects.setEqualizerEnabled(enabled);
-                    },
-                  ),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-                      child: Text(
-                        'Android system equalizer bands for the current audio session.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children:
-                            params.bands.map((band) {
-                              return _EqualizerBandSlider(
-                                band: band,
-                                minDecibels: params.minDecibels,
-                                maxDecibels: params.maxDecibels,
-                                enabled: settings.equalizerEnabled,
-                              );
-                            }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            )
-          else
-            const _SettingsSection(
-              title: 'Equalizer',
-              children: [
-                ListTile(
-                  leading: Icon(Icons.tune_rounded),
-                  title: Text('Unavailable on this device'),
-                  subtitle: Text(
-                    'Equalizer controls require Android system audio effects support.',
-                  ),
-                ),
-              ],
-            ),
-          const SizedBox(height: 10),
           _SettingsSection(
             title: 'Offline YouTube Cache',
             children: [
@@ -589,75 +518,6 @@ class _SliderTile extends StatelessWidget {
         children: [
           Text('$title: ${value.toStringAsFixed(2)}'),
           Slider(value: value, min: min, max: max, onChanged: onChanged),
-        ],
-      ),
-    );
-  }
-}
-
-class _EqualizerBandSlider extends StatefulWidget {
-  const _EqualizerBandSlider({
-    required this.band,
-    required this.minDecibels,
-    required this.maxDecibels,
-    required this.enabled,
-  });
-
-  final dynamic band; // just_audio AndroidEqualizerBand
-  final double minDecibels;
-  final double maxDecibels;
-  final bool enabled;
-
-  @override
-  State<_EqualizerBandSlider> createState() => _EqualizerBandSliderState();
-}
-
-class _EqualizerBandSliderState extends State<_EqualizerBandSlider> {
-  late double _currentGain;
-
-  @override
-  void initState() {
-    super.initState();
-    _currentGain = widget.band.gain;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final freq = widget.band.centerFrequency;
-    final String freqStr =
-        freq >= 1000
-            ? '${(freq / 1000).toStringAsFixed(1)}k'
-            : '${freq.round()}';
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Column(
-        children: [
-          Text(freqStr, style: const TextStyle(fontSize: 12)),
-          SizedBox(
-            height: 120,
-            child: RotatedBox(
-              quarterTurns: 3,
-              child: Slider(
-                value: _currentGain,
-                min: widget.minDecibels,
-                max: widget.maxDecibels,
-                onChanged:
-                    widget.enabled
-                        ? (val) {
-                          setState(() {
-                            _currentGain = val;
-                          });
-                          widget.band.setGain(val);
-                        }
-                        : null,
-              ),
-            ),
-          ),
-          Text(
-            '${_currentGain.toStringAsFixed(1)} dB',
-            style: const TextStyle(fontSize: 10),
-          ),
         ],
       ),
     );

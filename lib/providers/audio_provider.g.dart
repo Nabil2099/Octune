@@ -9,93 +9,6 @@ part of 'audio_provider.dart';
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
 
-@ProviderFor(androidEqualizer)
-final androidEqualizerProvider = AndroidEqualizerProvider._();
-
-final class AndroidEqualizerProvider
-    extends
-        $FunctionalProvider<
-          AndroidEqualizer,
-          AndroidEqualizer,
-          AndroidEqualizer
-        >
-    with $Provider<AndroidEqualizer> {
-  AndroidEqualizerProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'androidEqualizerProvider',
-        isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$androidEqualizerHash();
-
-  @$internal
-  @override
-  $ProviderElement<AndroidEqualizer> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
-
-  @override
-  AndroidEqualizer create(Ref ref) {
-    return androidEqualizer(ref);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(AndroidEqualizer value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<AndroidEqualizer>(value),
-    );
-  }
-}
-
-String _$androidEqualizerHash() => r'db10a4d14e6e40017f59a6a7d62fe2ea90a9075b';
-
-@ProviderFor(audioPlayer)
-final audioPlayerProvider = AudioPlayerProvider._();
-
-final class AudioPlayerProvider
-    extends $FunctionalProvider<AudioPlayer, AudioPlayer, AudioPlayer>
-    with $Provider<AudioPlayer> {
-  AudioPlayerProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'audioPlayerProvider',
-        isAutoDispose: false,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$audioPlayerHash();
-
-  @$internal
-  @override
-  $ProviderElement<AudioPlayer> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
-
-  @override
-  AudioPlayer create(Ref ref) {
-    return audioPlayer(ref);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(AudioPlayer value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<AudioPlayer>(value),
-    );
-  }
-}
-
-String _$audioPlayerHash() => r'50cf4ccf7fdb0b9bbdd2df0eb185836ed28ac0c0';
-
 @ProviderFor(audioHandler)
 final audioHandlerProvider = AudioHandlerProvider._();
 
@@ -133,7 +46,7 @@ final class AudioHandlerProvider
   }
 }
 
-String _$audioHandlerHash() => r'5a30128f7825000c870aeade92680bb2d7019db3';
+String _$audioHandlerHash() => r'f87342442573fb17601c50c68082a20586e7dcd4';
 
 @ProviderFor(audioQueueManager)
 final audioQueueManagerProvider = AudioQueueManagerProvider._();
@@ -174,4 +87,4 @@ final class AudioQueueManagerProvider
   }
 }
 
-String _$audioQueueManagerHash() => r'c5bd88f68c3d462d4296116f36221f03796a6f93';
+String _$audioQueueManagerHash() => r'dd42c8a9ccd42f41316690bb61e81bec3a440373';

@@ -1,9 +1,9 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/song.dart';
+import '../../features/audio/domain/entities/octune_track.dart';
 import '../../providers/queue_provider.dart';
 import '../../providers/audio_provider.dart';
 import '../../providers/now_playing_provider.dart';
@@ -16,8 +16,8 @@ class QueuePanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final queueAsync = ref.watch(queueItemsProvider);
-    final currentQueueIndex = ref.watch(currentQueueIndexProvider).value;
+    final items = ref.watch(queueItemsProvider);
+    final currentQueueIndex = ref.watch(currentQueueIndexProvider);
     final nowPlaying = ref.watch(
       nowPlayingProvider.select(
         (state) => (
@@ -28,48 +28,39 @@ class QueuePanel extends ConsumerWidget {
       ),
     );
 
-    return queueAsync.when(
-      loading: () => const SizedBox.shrink(),
-      error: (_, _) => const SizedBox.shrink(),
-      data: (items) {
-        if (items.isEmpty) {
-          return const SizedBox.shrink();
-        }
+    if (items.isEmpty) return const SizedBox.shrink();
 
-        final currentIndex =
-            currentQueueIndex != null &&
-                    currentQueueIndex >= 0 &&
-                    currentQueueIndex < items.length
-                ? currentQueueIndex
-                : items.indexWhere((item) => item.id == nowPlaying.song?.id);
+    final currentIndex =
+        currentQueueIndex != null &&
+                currentQueueIndex >= 0 &&
+                currentQueueIndex < items.length
+            ? currentQueueIndex
+            : items.indexWhere((item) => item.id == nowPlaying.song?.id);
 
-        if (expanded) {
-          return _ExpandedQueuePanel(
+    if (expanded) {
+      return _ExpandedQueuePanel(
+        items: items,
+        currentIndex: currentIndex,
+        currentSong: nowPlaying.song,
+        isLoadingStream: nowPlaying.isLoadingStream,
+        isShuffled: nowPlaying.isShuffled,
+      );
+    }
+
+    return ExpansionTile(
+      tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+      title: _QueueTitle(items: items, currentIndex: currentIndex),
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: _QueueList(
             items: items,
             currentIndex: currentIndex,
-            currentSong: nowPlaying.song,
             isLoadingStream: nowPlaying.isLoadingStream,
-            isShuffled: nowPlaying.isShuffled,
-          );
-        }
-
-        return ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-          title: _QueueTitle(items: items, currentIndex: currentIndex),
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: _QueueList(
-                items: items,
-                currentIndex: currentIndex,
-                isLoadingStream: nowPlaying.isLoadingStream,
-                isShuffled: nowPlaying.isShuffled,
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-              ),
-            ),
-          ],
-        );
-      },
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -77,7 +68,7 @@ class QueuePanel extends ConsumerWidget {
 class _QueueTitle extends StatelessWidget {
   const _QueueTitle({required this.items, required this.currentIndex});
 
-  final List<MediaItem> items;
+  final List<OctuneTrack> items;
   final int currentIndex;
 
   @override
@@ -110,7 +101,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
     required this.isShuffled,
   });
 
-  final List<MediaItem> items;
+  final List<OctuneTrack> items;
   final int currentIndex;
   final Song? currentSong;
   final bool isLoadingStream;
@@ -139,7 +130,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
             ),
             child: Row(
               children: [
-                _QueueArtwork(uri: currentItem.artUri, size: 58),
+                _QueueArtwork(url: currentItem.artworkUrl, size: 58),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -154,7 +145,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        currentItem.artist ?? 'Unknown artist',
+                        currentItem.artist,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -227,7 +218,6 @@ class _ExpandedQueuePanel extends ConsumerWidget {
             items: items,
             currentIndex: currentIndex,
             isLoadingStream: isLoadingStream,
-            isShuffled: isShuffled,
             padding: const EdgeInsets.fromLTRB(0, 2, 0, 18),
           ),
         ),
@@ -241,14 +231,12 @@ class _QueueList extends ConsumerWidget {
     required this.items,
     required this.currentIndex,
     required this.isLoadingStream,
-    required this.isShuffled,
     required this.padding,
   });
 
-  final List<MediaItem> items;
+  final List<OctuneTrack> items;
   final int currentIndex;
   final bool isLoadingStream;
-  final bool isShuffled;
   final EdgeInsets padding;
 
   @override
@@ -266,7 +254,6 @@ class _QueueList extends ConsumerWidget {
         );
       },
       onReorder: (oldIndex, newIndex) async {
-        if (isShuffled) return;
         final manager = await ref.read(audioQueueManagerProvider.future);
         await manager.moveQueueItem(oldIndex, newIndex);
       },
@@ -274,8 +261,7 @@ class _QueueList extends ConsumerWidget {
       itemBuilder: (context, index) {
         final item = items[index];
         final isCurrent = currentIndex == index;
-        final isYoutube = item.extras?['source'] == SongSource.youtube.name;
-        final key = item.extras?['queueKey'] as String? ?? '${item.id}-$index';
+        final key = '${item.queueIdentity}-$index';
         return Dismissible(
           key: ValueKey(key),
           direction:
@@ -305,7 +291,6 @@ class _QueueList extends ConsumerWidget {
             index: index,
             isCurrent: isCurrent,
             isLoading: isCurrent && isLoadingStream,
-            canReorder: !isShuffled,
             onTap:
                 isCurrent
                     ? null
@@ -315,7 +300,7 @@ class _QueueList extends ConsumerWidget {
                           .skipToQueueIndex(
                             index,
                             nextSongId: item.id,
-                            isYoutube: isYoutube,
+                            isYoutube: item.isYoutube,
                           );
                     },
           ),
@@ -331,24 +316,19 @@ class _QueueTile extends StatelessWidget {
     required this.index,
     required this.isCurrent,
     required this.isLoading,
-    required this.canReorder,
     required this.onTap,
   });
 
-  final MediaItem item;
+  final OctuneTrack item;
   final int index;
   final bool isCurrent;
   final bool isLoading;
-  final bool canReorder;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final cacheStatus = SongCacheStatus.values.firstWhere(
-      (status) => status.name == item.extras?['cacheStatus'],
-      orElse: () => SongCacheStatus.none,
-    );
+    final cacheStatus = item.cacheStatus;
     final surface =
         isCurrent
             ? colorScheme.primary.withValues(alpha: 0.10)
@@ -366,7 +346,7 @@ class _QueueTile extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(
               children: [
-                _QueueArtwork(uri: item.artUri),
+                _QueueArtwork(url: item.artworkUrl),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -400,9 +380,7 @@ class _QueueTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        isLoading
-                            ? 'Loading stream...'
-                            : item.artist ?? 'Unknown artist',
+                        isLoading ? 'Loading stream...' : item.artist,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(
@@ -416,28 +394,19 @@ class _QueueTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 _QueueStatusIcon(isCurrent: isCurrent, isLoading: isLoading),
-                if (canReorder)
-                  ReorderableDragStartListener(
-                    index: index,
-                    child: Tooltip(
-                      message: 'Move in queue',
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Icon(
-                          Icons.drag_handle_rounded,
-                          color: colorScheme.onSurface.withValues(alpha: 0.54),
-                        ),
+                ReorderableDragStartListener(
+                  index: index,
+                  child: Tooltip(
+                    message: 'Move in queue',
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Icon(
+                        Icons.drag_handle_rounded,
+                        color: colorScheme.onSurface.withValues(alpha: 0.54),
                       ),
                     ),
-                  )
-                else
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Icon(
-                      Icons.shuffle_rounded,
-                      color: colorScheme.onSurface.withValues(alpha: 0.36),
-                    ),
                   ),
+                ),
               ],
             ),
           ),
@@ -448,14 +417,13 @@ class _QueueTile extends StatelessWidget {
 }
 
 class _QueueArtwork extends StatelessWidget {
-  const _QueueArtwork({required this.uri, this.size = 42});
+  const _QueueArtwork({required this.url, this.size = 42});
 
-  final Uri? uri;
+  final String? url;
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    final url = uri?.toString();
     return ClipRRect(
       borderRadius: BorderRadius.circular(7),
       child: Container(
@@ -463,9 +431,9 @@ class _QueueArtwork extends StatelessWidget {
         height: size,
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         child:
-            url != null && uri!.scheme.startsWith('http')
+            url != null && url!.startsWith('http')
                 ? CachedNetworkImage(
-                  imageUrl: url,
+                  imageUrl: url!,
                   fit: BoxFit.cover,
                   fadeInDuration: Duration.zero,
                   fadeOutDuration: Duration.zero,

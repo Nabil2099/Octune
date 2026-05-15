@@ -19,9 +19,10 @@ dependencies:
   go_router: ^17.2.2
 
   # Audio playback
-  just_audio: ^0.10.5
+  media_kit: ^1.2.6
+  media_kit_libs_audio: ^1.0.7
+  audio_session: ^0.2.3
   audio_service: ^0.18.15
-  just_audio_background: ^0.0.1-beta.14
 
   # ─── YouTube Music ──────────────────────────────
 

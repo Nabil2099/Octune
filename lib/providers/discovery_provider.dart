@@ -1,4 +1,3 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../data/local/database/mixtape_feedback_entity.dart';
@@ -10,7 +9,7 @@ import '../data/repositories/discovery_repository.dart';
 import '../data/repositories/mixtape_feedback_repository.dart';
 import '../data/repositories/playlist_repository.dart';
 import '../data/repositories/song_repository.dart';
-import 'audio_provider.dart';
+import '../features/audio/application/octune_queue_controller.dart';
 import 'history_provider.dart';
 
 part 'discovery_provider.g.dart';
@@ -165,15 +164,14 @@ Future<DiscoveryContext> _buildDiscoveryContext(
     );
   }
 
-  final handler = await ref.read(audioHandlerProvider.future);
-  if (!ref.mounted) return const DiscoveryContext();
+  final currentQueue = ref.read(octuneQueueControllerProvider).playQueue;
 
   return DiscoveryContext(
     favorites: favorites.where((song) => song.isYoutube).take(24).toList(),
     playlists: playlistContexts,
     currentQueue:
-        handler.queue.value
-            .map(_songFromMediaItem)
+        currentQueue
+            .map((track) => track.toSong())
             .where((song) => song.isYoutube)
             .take(24)
             .toList(),
@@ -182,26 +180,5 @@ Future<DiscoveryContext> _buildDiscoveryContext(
             .where((song) => song.isYoutube)
             .take(20)
             .toList(),
-  );
-}
-
-Song _songFromMediaItem(MediaItem item) {
-  final extras = item.extras ?? const <String, Object?>{};
-  final sourceName = extras['source'] as String?;
-  final source =
-      sourceName == SongSource.youtube.name
-          ? SongSource.youtube
-          : SongSource.local;
-  return Song(
-    id: item.id,
-    title: item.title,
-    artist: item.artist ?? 'Unknown artist',
-    album: item.album ?? 'Unknown album',
-    duration: item.duration ?? Duration.zero,
-    source: source,
-    localPath: extras['localPath'] as String?,
-    youtubeId: extras['youtubeId'] as String?,
-    thumbnailUrl: extras['thumbnailUrl'] as String?,
-    artworkPath: item.artUri?.toString(),
   );
 }
