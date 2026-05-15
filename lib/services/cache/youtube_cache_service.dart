@@ -141,11 +141,6 @@ class YoutubeCacheService {
 
       final existing = await _songRepository.findYoutubeById(youtubeId);
       if (existing != null) {
-        if (existing.cacheStatus == SongCacheStatus.queued ||
-            existing.cacheStatus == SongCacheStatus.downloading) {
-          skipped += 1;
-          continue;
-        }
         final cachedPath = existing.cachedAudioPath;
         if (existing.cacheStatus == SongCacheStatus.cached &&
             cachedPath != null) {
@@ -157,12 +152,6 @@ class YoutubeCacheService {
         }
       }
 
-      await _songRepository.updateCacheMetadata(
-        song,
-        cachedAudioPath: null,
-        cacheStatus: SongCacheStatus.queued,
-        lastVerifiedAt: DateTime.now().millisecondsSinceEpoch,
-      );
       _downloadQueue.add(_DownloadJob(song: song, youtubeId: youtubeId));
       _queuedIds.add(youtubeId);
       accepted += 1;
@@ -196,6 +185,12 @@ class YoutubeCacheService {
         final job = _downloadQueue.removeFirst();
         _queuedIds.remove(job.youtubeId);
         _downloadingIds.add(job.youtubeId);
+        await _songRepository.updateCacheMetadata(
+          job.song,
+          cachedAudioPath: null,
+          cacheStatus: SongCacheStatus.queued,
+          lastVerifiedAt: DateTime.now().millisecondsSinceEpoch,
+        );
         await _downloadSong(job);
         _downloadingIds.remove(job.youtubeId);
       }

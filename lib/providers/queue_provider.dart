@@ -13,5 +13,18 @@ Stream<List<MediaItem>> queueItems(Ref ref) async* {
 
 @riverpod
 Stream<int?> currentQueueIndex(Ref ref) {
-  return ref.watch(audioPlayerProvider).currentIndexStream;
+  final player = ref.watch(audioPlayerProvider);
+  return player.sequenceStateStream.map((sequenceState) {
+    final currentSource = sequenceState.currentSource;
+    final effectiveSequence = sequenceState.effectiveSequence;
+    if (currentSource == null || effectiveSequence.isEmpty) return null;
+    final currentQueueKey =
+        (currentSource.tag as MediaItem?)?.extras?['queueKey'] as String?;
+    return effectiveSequence.indexWhere((source) {
+      if (identical(source, currentSource)) return true;
+      if (currentQueueKey == null) return false;
+      final item = source.tag as MediaItem?;
+      return item?.extras?['queueKey'] == currentQueueKey;
+    });
+  });
 }

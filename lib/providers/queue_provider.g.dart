@@ -79,4 +79,4 @@ final class CurrentQueueIndexProvider
   }
 }
 
-String _$currentQueueIndexHash() => r'875245bc0eb596740fd572a0e567724af0288bd5';
+String _$currentQueueIndexHash() => r'15744f80e168e76031b6e99fb83783dfb7e8d535';

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
@@ -34,20 +33,6 @@ class QueueMergeResult {
 String queueIdentityForSong(Song song) {
   if (song.isYoutube) return 'youtube:${song.youtubeId ?? song.id}';
   return 'local:${song.localPath ?? song.id}';
-}
-
-List<int> shuffledOrderPreservingIndex(
-  int length,
-  int currentIndex, {
-  Random? random,
-}) {
-  if (length <= 0) return const [];
-  final safeCurrentIndex = currentIndex.clamp(0, length - 1);
-  final rest =
-      List<int>.generate(length, (index) => index)
-        ..remove(safeCurrentIndex)
-        ..shuffle(random ?? Random());
-  return [safeCurrentIndex, ...rest];
 }
 
 class AudioQueueManager {
@@ -202,15 +187,12 @@ class AudioQueueManager {
     Duration initialPosition = Duration.zero,
   }) async {
     await _disableBuiltInShuffleLocked();
+    final handler = _audioHandler is AudioServiceHandler ? _audioHandler : null;
+    handler?.beginQueueReplacement(const []);
+    await _clearCurrentQueueLocked(handler);
 
     if (songs.isEmpty) {
-      _audioSources.clear();
-      _resolvedIds.clear();
-      _resolvingQueueKeyTasks.clear();
-      _prefetchingIds.clear();
-      _prefetchedIds.clear();
-      await _audioHandler.updateQueue(const []);
-      await _player.stop();
+      handler?.endQueueReplacement();
       return;
     }
 
@@ -237,84 +219,102 @@ class AudioQueueManager {
     _debugLog(
       'loadQueue songs=${songs.length} initial=$safeInitialIndex mediaItems=${mediaWatch.elapsedMilliseconds}ms',
     );
+    handler?.beginQueueReplacement(
+      mediaItems,
+      pendingItem: mediaItems[safeInitialIndex],
+    );
 
-    // ── Pre-resolve the initial track so playback starts instantly ──
-    final initialSong = songs[safeInitialIndex];
-    String? initialStreamUrl;
-    final initialYoutubeId =
-        initialSong.isYoutube ? initialSong.youtubeId ?? initialSong.id : null;
-    if (initialYoutubeId != null) {
-      final resolveWatch = Stopwatch()..start();
-      try {
-        final cachedPath = await _cacheService.cachedPathForVideo(
-          initialYoutubeId,
-        );
-        if (cachedPath != null) {
-          initialStreamUrl = cachedPath;
-          _debugLog(
-            'loadQueue initialResolve id=$initialYoutubeId cache_hit duration=${resolveWatch.elapsedMilliseconds}ms',
-          );
-        } else {
-          initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
+    try {
+      // ── Pre-resolve the initial track so playback starts instantly ──
+      final initialSong = songs[safeInitialIndex];
+      String? initialStreamUrl;
+      final initialYoutubeId =
+          initialSong.isYoutube
+              ? initialSong.youtubeId ?? initialSong.id
+              : null;
+      if (initialYoutubeId != null) {
+        final resolveWatch = Stopwatch()..start();
+        try {
+          final cachedPath = await _cacheService.cachedPathForVideo(
             initialYoutubeId,
           );
-          _resolvedIds.add(initialYoutubeId);
+          if (cachedPath != null) {
+            initialStreamUrl = cachedPath;
+            _debugLog(
+              'loadQueue initialResolve id=$initialYoutubeId cache_hit duration=${resolveWatch.elapsedMilliseconds}ms',
+            );
+          } else {
+            initialStreamUrl = await _ytStreamRepo.resolveStreamUrl(
+              initialYoutubeId,
+            );
+            _resolvedIds.add(initialYoutubeId);
+            _debugLog(
+              'loadQueue initialResolve id=$initialYoutubeId network duration=${resolveWatch.elapsedMilliseconds}ms',
+            );
+          }
+        } catch (e) {
           _debugLog(
-            'loadQueue initialResolve id=$initialYoutubeId network duration=${resolveWatch.elapsedMilliseconds}ms',
+            'loadQueue initialResolve id=$initialYoutubeId fail duration=${resolveWatch.elapsedMilliseconds}ms error=$e',
           );
+          rethrow; // Let caller handle – can't play without a URL
         }
-      } catch (e) {
-        _debugLog(
-          'loadQueue initialResolve id=$initialYoutubeId fail duration=${resolveWatch.elapsedMilliseconds}ms error=$e',
-        );
-        rethrow; // Let caller handle – can't play without a URL
       }
+
+      // ── Build the audio source list ──
+      final sourceWatch = Stopwatch()..start();
+      final audioSources = <AudioSource>[];
+      for (int i = 0; i < mediaItems.length; i++) {
+        final item = mediaItems[i];
+        final sourceStr = item.extras?['source'];
+
+        if (kIsWeb && sourceStr == SongSource.youtube.name) {
+          final videoId = item.extras?['youtubeId'] as String?;
+          if (videoId != null) _resolvedIds.add(videoId);
+        }
+
+        if (i == safeInitialIndex && initialStreamUrl != null) {
+          audioSources.add(
+            _audioSourceForItem(item, streamUrl: initialStreamUrl),
+          );
+        } else {
+          audioSources.add(_audioSourceForItem(item));
+        }
+      }
+      _debugLog('loadQueue audioSources=${sourceWatch.elapsedMilliseconds}ms');
+
+      _audioSources
+        ..clear()
+        ..addAll(audioSources);
+
+      final setSourcesWatch = Stopwatch()..start();
+      await _player.setAudioSources(
+        audioSources,
+        initialIndex: safeInitialIndex,
+        initialPosition: initialPosition,
+      );
+      _debugLog(
+        'loadQueue setAudioSources=${setSourcesWatch.elapsedMilliseconds}ms',
+      );
+      final handlerWatch = Stopwatch()..start();
+      handler?.endQueueReplacement();
+      if (handler == null) await _audioHandler.updateQueue(mediaItems);
+      _debugLog('loadQueue updateQueue=${handlerWatch.elapsedMilliseconds}ms');
+      _startPlayback();
+      _prefetchUpcoming(safeInitialIndex);
+      _debugLog('loadQueue total=${loadWatch.elapsedMilliseconds}ms');
+    } catch (_) {
+      handler?.endQueueReplacement();
+      rethrow;
     }
-
-    // ── Build the audio source list ──
-    final sourceWatch = Stopwatch()..start();
-    final audioSources = <AudioSource>[];
-    for (int i = 0; i < mediaItems.length; i++) {
-      final item = mediaItems[i];
-      final sourceStr = item.extras?['source'];
-
-      if (kIsWeb && sourceStr == SongSource.youtube.name) {
-        final videoId = item.extras?['youtubeId'] as String?;
-        if (videoId != null) _resolvedIds.add(videoId);
-      }
-
-      if (i == safeInitialIndex && initialStreamUrl != null) {
-        audioSources.add(
-          _audioSourceForItem(item, streamUrl: initialStreamUrl),
-        );
-      } else {
-        audioSources.add(_audioSourceForItem(item));
-      }
-    }
-    _debugLog('loadQueue audioSources=${sourceWatch.elapsedMilliseconds}ms');
-
-    _audioSources
-      ..clear()
-      ..addAll(audioSources);
-
-    final setSourcesWatch = Stopwatch()..start();
-    await _player.setAudioSources(
-      audioSources,
-      initialIndex: safeInitialIndex,
-      initialPosition: initialPosition,
-    );
-    _debugLog(
-      'loadQueue setAudioSources=${setSourcesWatch.elapsedMilliseconds}ms',
-    );
-    final handlerWatch = Stopwatch()..start();
-    await _audioHandler.updateQueue(mediaItems);
-    _debugLog('loadQueue updateQueue=${handlerWatch.elapsedMilliseconds}ms');
-    _startPlayback();
-    _prefetchUpcoming(safeInitialIndex);
-    _debugLog('loadQueue total=${loadWatch.elapsedMilliseconds}ms');
   }
 
   Future<void> skipToIndex(int index) async {
+    final actualIndex = _actualIndexForDisplayedIndex(index);
+    if (actualIndex == null) return;
+    await _skipToActualIndex(actualIndex);
+  }
+
+  Future<void> _skipToActualIndex(int index) async {
     if (index < 0 || index >= _audioSources.length) return;
     final queueKey = _queueKeyForSource(_audioSources[index]);
     if (queueKey == null) return;
@@ -408,61 +408,38 @@ class AudioQueueManager {
   Future<void> skipNext() async {
     final nextIndex = _player.nextIndex;
     if (nextIndex == null) return;
-    await skipToIndex(nextIndex);
+    await _skipToActualIndex(nextIndex);
   }
 
   Future<void> skipPrevious() async {
     final previousIndex = _player.previousIndex;
     if (previousIndex == null) return;
-    await skipToIndex(previousIndex);
+    await _skipToActualIndex(previousIndex);
   }
 
   Future<void> setShuffleEnabled(bool enabled) {
     return _runQueueMutation(() async {
-      await _disableBuiltInShuffleLocked();
-      if (!enabled || _audioSources.length <= 1) return;
-
-      final currentIndex = _player.currentIndex;
-      if (currentIndex == null ||
-          currentIndex < 0 ||
-          currentIndex >= _audioSources.length) {
+      if (!enabled) {
+        await _player.setShuffleModeEnabled(false);
+        await _audioHandler.updateQueue(_displayedMediaItemsFromPlayer());
         return;
       }
-
-      final currentQueueKey = _queueKeyForSource(_audioSources[currentIndex]);
-      if (currentQueueKey == null) return;
-
-      final order = shuffledOrderPreservingIndex(
-        _audioSources.length,
-        currentIndex,
-      );
-      final orderedQueueKeys =
-          order
-              .map((index) => _queueKeyForSource(_audioSources[index]))
-              .whereType<String>()
-              .toList();
-      if (orderedQueueKeys.length != _audioSources.length) return;
-
-      final wasPlaying = _player.playing;
-      final position = _player.position;
-      await _reorderByQueueKeysLocked(orderedQueueKeys);
-
-      final nextCurrentIndex = _indexForQueueKey(currentQueueKey);
-      if (nextCurrentIndex == null) return;
-      await _player.seek(position, index: nextCurrentIndex);
-      if (wasPlaying) _startPlayback();
-      _prefetchUpcoming(nextCurrentIndex);
+      if (_audioSources.length <= 1) return;
+      await _player.shuffle();
+      await _player.setShuffleModeEnabled(true);
+      await _audioHandler.updateQueue(_displayedMediaItemsFromPlayer());
+      final currentIndex = _player.currentIndex;
+      if (currentIndex != null) _prefetchUpcoming(currentIndex);
     });
   }
 
   Future<void> removeQueueItem(int index) {
     return _runQueueMutation(() async {
-      if (index < 0 || index >= _audioSources.length) return;
-      await _player.removeAudioSourceAt(index);
-      _audioSources.removeAt(index);
-      final currentQueue = _audioHandler.queue.value;
-      final newQueue = List<MediaItem>.from(currentQueue)..removeAt(index);
-      await _audioHandler.updateQueue(newQueue);
+      final actualIndex = _actualIndexForDisplayedIndex(index);
+      if (actualIndex == null || actualIndex >= _audioSources.length) return;
+      await _player.removeAudioSourceAt(actualIndex);
+      _audioSources.removeAt(actualIndex);
+      await _audioHandler.updateQueue(_displayedMediaItemsFromPlayer());
     });
   }
 
@@ -573,10 +550,36 @@ class AudioQueueManager {
         return false;
       }
 
-      await _player.removeAudioSourceAt(index);
-      _audioSources.removeAt(index);
-      await _player.insertAudioSource(index, newSource);
-      _audioSources.insert(index, newSource);
+      final isCurrent = _player.currentIndex == index;
+      if (isCurrent) {
+        final wasPlaying = _player.playing;
+        final position = _player.position;
+        final nextSources = [
+          for (
+            var sourceIndex = 0;
+            sourceIndex < _audioSources.length;
+            sourceIndex++
+          )
+            sourceIndex == index
+                ? newSource
+                : _cloneSource(_audioSources[sourceIndex]),
+        ];
+        _audioSources
+          ..clear()
+          ..addAll(nextSources);
+        await _player.setAudioSources(
+          nextSources,
+          initialIndex: index,
+          initialPosition: position,
+        );
+        await _audioHandler.updateQueue(_mediaItemsFromSources());
+        if (wasPlaying) _startPlayback();
+      } else {
+        await _player.removeAudioSourceAt(index);
+        _audioSources.removeAt(index);
+        await _player.insertAudioSource(index, newSource);
+        _audioSources.insert(index, newSource);
+      }
       return true;
     });
   }
@@ -698,25 +701,15 @@ class AudioQueueManager {
     }
   }
 
-  Future<void> _reorderByQueueKeysLocked(List<String> orderedQueueKeys) async {
-    if (orderedQueueKeys.length != _audioSources.length) return;
-
-    for (
-      var targetIndex = 0;
-      targetIndex < orderedQueueKeys.length;
-      targetIndex++
-    ) {
-      final queueKey = orderedQueueKeys[targetIndex];
-      final currentIndex = _indexForQueueKey(queueKey);
-      if (currentIndex == null) return;
-      if (currentIndex == targetIndex) continue;
-
-      await _player.moveAudioSource(currentIndex, targetIndex);
-      final source = _audioSources.removeAt(currentIndex);
-      _audioSources.insert(targetIndex, source);
-    }
-
-    await _audioHandler.updateQueue(_mediaItemsFromSources());
+  Future<void> _clearCurrentQueueLocked(AudioServiceHandler? handler) async {
+    await _player.stop();
+    await _player.clearAudioSources();
+    _audioSources.clear();
+    _resolvedIds.clear();
+    _resolvingQueueKeyTasks.clear();
+    _prefetchingIds.clear();
+    _prefetchedIds.clear();
+    if (handler == null) await _audioHandler.updateQueue(const []);
   }
 
   String? _queueKeyForSource(AudioSource source) {
@@ -750,5 +743,32 @@ class AudioQueueManager {
         .map((source) => (source as UriAudioSource).tag)
         .whereType<MediaItem>()
         .toList();
+  }
+
+  List<MediaItem> _displayedMediaItemsFromPlayer() {
+    final sequence = _player.sequenceState.effectiveSequence;
+    if (sequence.isEmpty) return _mediaItemsFromSources();
+    return sequence.map((source) => source.tag).whereType<MediaItem>().toList();
+  }
+
+  int? _actualIndexForDisplayedIndex(int displayedIndex) {
+    if (displayedIndex < 0 || displayedIndex >= _audioSources.length) {
+      return null;
+    }
+    if (!_player.shuffleModeEnabled) return displayedIndex;
+    final effectiveIndices = _player.effectiveIndices;
+    if (displayedIndex >= effectiveIndices.length) return null;
+    return effectiveIndices[displayedIndex];
+  }
+
+  AudioSource _cloneSource(AudioSource source) {
+    if (source is UriAudioSource) {
+      return AudioSource.uri(
+        source.uri,
+        headers: source.headers,
+        tag: source.tag,
+      );
+    }
+    return source;
   }
 }

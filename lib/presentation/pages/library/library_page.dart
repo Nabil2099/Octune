@@ -508,7 +508,7 @@ class _FavoritesTab extends ConsumerWidget {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Queued ${songs.length} liked songs'),
+        content: Text('Caching ${songs.length} liked songs one by one'),
         behavior: SnackBarBehavior.floating,
       ),
     );

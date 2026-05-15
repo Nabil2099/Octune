@@ -63,6 +63,7 @@ class QueuePanel extends ConsumerWidget {
                 items: items,
                 currentIndex: currentIndex,
                 isLoadingStream: nowPlaying.isLoadingStream,
+                isShuffled: nowPlaying.isShuffled,
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
               ),
             ),
@@ -226,6 +227,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
             items: items,
             currentIndex: currentIndex,
             isLoadingStream: isLoadingStream,
+            isShuffled: isShuffled,
             padding: const EdgeInsets.fromLTRB(0, 2, 0, 18),
           ),
         ),
@@ -239,12 +241,14 @@ class _QueueList extends ConsumerWidget {
     required this.items,
     required this.currentIndex,
     required this.isLoadingStream,
+    required this.isShuffled,
     required this.padding,
   });
 
   final List<MediaItem> items;
   final int currentIndex;
   final bool isLoadingStream;
+  final bool isShuffled;
   final EdgeInsets padding;
 
   @override
@@ -262,6 +266,7 @@ class _QueueList extends ConsumerWidget {
         );
       },
       onReorder: (oldIndex, newIndex) async {
+        if (isShuffled) return;
         final manager = await ref.read(audioQueueManagerProvider.future);
         await manager.moveQueueItem(oldIndex, newIndex);
       },
@@ -300,6 +305,7 @@ class _QueueList extends ConsumerWidget {
             index: index,
             isCurrent: isCurrent,
             isLoading: isCurrent && isLoadingStream,
+            canReorder: !isShuffled,
             onTap:
                 isCurrent
                     ? null
@@ -325,6 +331,7 @@ class _QueueTile extends StatelessWidget {
     required this.index,
     required this.isCurrent,
     required this.isLoading,
+    required this.canReorder,
     required this.onTap,
   });
 
@@ -332,6 +339,7 @@ class _QueueTile extends StatelessWidget {
   final int index;
   final bool isCurrent;
   final bool isLoading;
+  final bool canReorder;
   final VoidCallback? onTap;
 
   @override
@@ -408,19 +416,28 @@ class _QueueTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 _QueueStatusIcon(isCurrent: isCurrent, isLoading: isLoading),
-                ReorderableDragStartListener(
-                  index: index,
-                  child: Tooltip(
-                    message: 'Move in queue',
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Icon(
-                        Icons.drag_handle_rounded,
-                        color: colorScheme.onSurface.withValues(alpha: 0.54),
+                if (canReorder)
+                  ReorderableDragStartListener(
+                    index: index,
+                    child: Tooltip(
+                      message: 'Move in queue',
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.drag_handle_rounded,
+                          color: colorScheme.onSurface.withValues(alpha: 0.54),
+                        ),
                       ),
                     ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.shuffle_rounded,
+                      color: colorScheme.onSurface.withValues(alpha: 0.36),
+                    ),
                   ),
-                ),
               ],
             ),
           ),

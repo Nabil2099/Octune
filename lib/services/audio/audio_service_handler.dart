@@ -6,6 +6,7 @@ class AudioServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function(int index)? resolveAndSkipToQueueItem;
   Future<void> Function()? resolveAndSkipToNext;
   Future<void> Function()? resolveAndSkipToPrevious;
+  bool _isReplacingQueue = false;
 
   AudioServiceHandler(this._player) {
     _notifyAudioHandlerAboutPlaybackEvents();
@@ -55,14 +56,17 @@ class AudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   void _listenForDurationChanges() {
     _player.durationStream.listen((duration) {
+      if (_isReplacingQueue) return;
       final currentSource = _player.sequenceState.currentSource;
       final oldMediaItem = currentSource?.tag as MediaItem?;
       final newQueue = List<MediaItem>.from(queue.value);
       if (oldMediaItem == null || newQueue.isEmpty) return;
       final newMediaItem = oldMediaItem.copyWith(duration: duration);
-      final queueIndex = newQueue.indexWhere(
-        (item) => item.id == oldMediaItem.id,
-      );
+      final queueKey = oldMediaItem.extras?['queueKey'] as String?;
+      final queueIndex = newQueue.indexWhere((item) {
+        if (queueKey != null) return item.extras?['queueKey'] == queueKey;
+        return item.id == oldMediaItem.id;
+      });
       if (queueIndex != -1) {
         newQueue[queueIndex] = newMediaItem;
         queue.add(newQueue);
@@ -73,6 +77,7 @@ class AudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   void _listenForCurrentSongIndexChanges() {
     _player.currentIndexStream.listen((index) {
+      if (_isReplacingQueue) return;
       if (index == null) return;
       final currentSource = _player.sequenceState.currentSource;
       final item = currentSource?.tag as MediaItem?;
@@ -83,10 +88,31 @@ class AudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   void _listenForSequenceStateChanges() {
     _player.sequenceStateStream.listen((SequenceState? sequenceState) {
+      if (_isReplacingQueue) return;
       final sequence = sequenceState?.effectiveSequence;
       if (sequence == null || sequence.isEmpty) return;
       queue.add(sequence.map((source) => source.tag as MediaItem).toList());
     });
+  }
+
+  void beginQueueReplacement(
+    List<MediaItem> pendingQueue, {
+    MediaItem? pendingItem,
+  }) {
+    _isReplacingQueue = true;
+    queue.add(pendingQueue);
+    mediaItem.add(pendingItem);
+  }
+
+  void endQueueReplacement() {
+    _isReplacingQueue = false;
+    final sequence = _player.sequenceState.effectiveSequence;
+    if (sequence.isNotEmpty) {
+      queue.add(sequence.map((source) => source.tag as MediaItem).toList());
+    }
+
+    final item = _player.sequenceState.currentSource?.tag as MediaItem?;
+    if (item != null) mediaItem.add(item);
   }
 
   @override

@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -271,21 +269,6 @@ void main() {
     );
 
     expect(queueIdentityForSong(first), queueIdentityForSong(second));
-  });
-
-  test('Shuffle order pins current item and preserves queue members', () {
-    final order = shuffledOrderPreservingIndex(6, 3, random: Random(4));
-
-    expect(order.first, 3);
-    expect(order.toSet(), {0, 1, 2, 3, 4, 5});
-    expect(order.length, 6);
-  });
-
-  test('Shuffle order clamps invalid current index', () {
-    final order = shuffledOrderPreservingIndex(3, 99, random: Random(1));
-
-    expect(order.first, 2);
-    expect(order.toSet(), {0, 1, 2});
   });
 
   testWidgets('LyricsView shows disabled state without fetching lyrics', (

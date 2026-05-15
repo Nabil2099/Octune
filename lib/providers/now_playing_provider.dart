@@ -147,6 +147,12 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     );
 
     _subscriptions.add(
+      player.shuffleModeEnabledStream.listen((shuffled) {
+        state = state.copyWith(isShuffled: shuffled);
+      }),
+    );
+
+    _subscriptions.add(
       player.loopModeStream.listen((mode) {
         final rm = switch (mode) {
           LoopMode.off => PlayerRepeatMode.off,
@@ -232,6 +238,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     _loadingSuppressedUntilPlay = false;
     _setResolvingCurrentStream(song.isYoutube);
     state = state.copyWith(
+      song: song,
+      position: initialPosition,
+      total: song.duration,
       isShuffled: false,
       origin: origin,
       songStartedAt: DateTime.now(),
@@ -375,7 +384,6 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     try {
       final queueManager = await ref.read(audioQueueManagerProvider.future);
       await queueManager.setShuffleEnabled(next);
-      state = state.copyWith(isShuffled: next);
     } catch (e) {
       _showPlaybackError('Could not update shuffle.');
     }

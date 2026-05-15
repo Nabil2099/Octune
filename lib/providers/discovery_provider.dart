@@ -9,9 +9,9 @@ import '../data/models/song.dart';
 import '../data/repositories/discovery_repository.dart';
 import '../data/repositories/mixtape_feedback_repository.dart';
 import '../data/repositories/playlist_repository.dart';
+import '../data/repositories/song_repository.dart';
 import 'audio_provider.dart';
 import 'history_provider.dart';
-import 'song_provider.dart';
 
 part 'discovery_provider.g.dart';
 
@@ -135,7 +135,11 @@ Future<DiscoveryContext> _buildDiscoveryContext(
   Ref ref, {
   List<Song>? recentlyPlayed,
 }) async {
-  final favorites = await ref.read(favoriteSongsProvider.future);
+  final songRepository = await ref.read(songRepositoryProvider.future);
+  if (!ref.mounted) return const DiscoveryContext();
+  final favorites = (await songRepository.getAllSongs()).where(
+    (song) => song.isFavorite,
+  );
   if (!ref.mounted) return const DiscoveryContext();
 
   final playlistRepository = ref.read(playlistRepositoryProvider);
