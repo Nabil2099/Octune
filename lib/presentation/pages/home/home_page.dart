@@ -89,25 +89,31 @@ class HomePage extends ConsumerWidget {
                     message: 'Sync local songs to unlock quick picks.',
                   )
                 else
-                  SizedBox(
-                    height: 190,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      scrollDirection: Axis.horizontal,
-                      itemBuilder: (context, index) {
-                        final song = quickPicks[index];
-                        return _QuickPickCard(
-                          song: song,
-                          onTap: () {
-                            ref
-                                .read(nowPlayingProvider.notifier)
-                                .playSong(song, songs);
+                  Builder(
+                    builder: (context) {
+                      final textScale = MediaQuery.maybeTextScalerOf(context)?.scale(1.0) ?? 1.0;
+                      final quickPicksHeight = (190.0 * textScale).clamp(190.0, 240.0);
+                      return SizedBox(
+                        height: quickPicksHeight,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          scrollDirection: Axis.horizontal,
+                          itemBuilder: (context, index) {
+                            final song = quickPicks[index];
+                            return _QuickPickCard(
+                              song: song,
+                              onTap: () {
+                                ref
+                                    .read(nowPlayingProvider.notifier)
+                                    .playSong(song, songs);
+                              },
+                            );
                           },
-                        );
-                      },
-                      separatorBuilder: (_, _) => const SizedBox(width: 12),
-                      itemCount: quickPicks.length,
-                    ),
+                          separatorBuilder: (_, _) => const SizedBox(width: 12),
+                          itemCount: quickPicks.length,
+                        ),
+                      );
+                    },
                   ),
                 _SectionTitle(title: 'Continue Listening'),
                 if (continueListening.isEmpty)
@@ -418,13 +424,14 @@ class _QuickPickCard extends StatelessWidget {
               size: 96,
               borderRadius: 18,
             ),
-            const Spacer(),
+            const SizedBox(height: 8),
             Text(
               song.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleSmall,
             ),
+            const SizedBox(height: 2),
             Text(
               song.artist,
               maxLines: 1,

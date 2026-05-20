@@ -19,8 +19,7 @@ dependencies:
   go_router: ^17.2.2
 
   # Audio playback
-  media_kit: ^1.2.6
-  media_kit_libs_audio: ^1.0.7
+  just_audio: ^0.10.5
   audio_session: ^0.2.3
   audio_service: ^0.18.15
 
@@ -42,6 +41,7 @@ dependencies:
   blur: ^4.0.2
   google_fonts: ^8.0.2
   dio: ^5.7.0
+  device_preview: ^1.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

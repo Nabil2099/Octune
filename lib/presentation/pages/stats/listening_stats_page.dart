@@ -65,13 +65,16 @@ class _SummaryGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textScale = MediaQuery.maybeTextScalerOf(context)?.scale(1.0) ?? 1.0;
+    final dynamicAspectRatio = (1.85 / textScale).clamp(1.15, 1.85);
+
     return GridView.count(
       crossAxisCount: 2,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
-      childAspectRatio: 1.85,
+      childAspectRatio: dynamicAspectRatio,
       children: [
         _SummaryTile(
           icon: Icons.schedule_rounded,
@@ -125,11 +128,18 @@ class _SummaryTile extends StatelessWidget {
                 children: [
                   Text(
                     value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  Text(label, style: Theme.of(context).textTheme.labelMedium),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
                 ],
               ),
             ),

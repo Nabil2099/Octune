@@ -8,12 +8,14 @@ import 'package:octune/data/models/discovery.dart';
 import 'package:octune/data/models/discovery_context.dart';
 import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/song.dart';
+import 'package:octune/presentation/pages/search/search_page.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
 import 'package:octune/presentation/player/mini_player.dart';
 import 'package:octune/providers/lyrics_provider.dart';
 import 'package:octune/providers/now_playing_provider.dart';
 import 'package:octune/providers/search_provider.dart';
 import 'package:octune/providers/settings_provider.dart';
+import 'package:octune/providers/tidal_shift_settings_provider.dart';
 import 'package:octune/services/audio/audio_queue_manager.dart';
 
 void main() {
@@ -39,6 +41,14 @@ void main() {
 
     expect(entity.lastPositionMs, isNull);
     expect(entity.lastPlayedAt, isNull);
+  });
+
+  test('Tidal Shift settings only allow supported transition lengths', () {
+    expect(sanitizeTidalShiftSeconds(0), 0);
+    expect(sanitizeTidalShiftSeconds(2), 2);
+    expect(sanitizeTidalShiftSeconds(5), 5);
+    expect(sanitizeTidalShiftSeconds(null), defaultTidalShiftSeconds);
+    expect(sanitizeTidalShiftSeconds(99), defaultTidalShiftSeconds);
   });
 
   test('Search scopes are distinct provider keys', () {
@@ -269,6 +279,41 @@ void main() {
     );
 
     expect(queueIdentityForSong(first), queueIdentityForSong(second));
+  });
+
+  test('Search playback window uses stable song identity', () {
+    const first = Song(
+      id: 'video-a',
+      title: 'Song A',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'video-a',
+    );
+    const second = Song(
+      id: 'video-b',
+      title: 'Song B',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'video-b',
+    );
+    const selected = Song(
+      id: 'search-result-b',
+      title: 'Song B',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'video-b',
+    );
+
+    final window = buildPlaybackWindow([first, second], selected);
+
+    expect(window, hasLength(2));
+    expect(window[1].youtubeId, 'video-b');
   });
 
   testWidgets('LyricsView shows disabled state without fetching lyrics', (

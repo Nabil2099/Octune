@@ -10,6 +10,7 @@ import '../features/audio/application/octune_queue_controller.dart';
 import '../features/audio/domain/entities/octune_queue_state.dart';
 import '../features/audio/domain/enums/repeat_mode.dart';
 import '../features/audio/infrastructure/octune_audio_service_handler.dart';
+import '../services/audio/audio_queue_manager.dart';
 import 'audio_provider.dart';
 import 'smart_downloads_provider.dart';
 
@@ -86,13 +87,30 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   String? _lastRecordedEarlyExitToken;
   DateTime? _lastProgressSavedAt;
 
+  Song? _currentSong;
+  Duration _currentPosition = Duration.zero;
+  Duration _currentTotal = Duration.zero;
+
+  void _updateState(NowPlayingState newState) {
+    state = newState;
+    _currentSong = newState.song;
+    _currentPosition = newState.position;
+    _currentTotal = newState.total;
+  }
+
   @override
   NowPlayingState build() {
     ref.listen(octuneQueueControllerProvider, _onQueueChanged);
     ref.onDispose(() {
       unawaited(_saveCurrentProgress());
     });
-    return _fromQueueState(ref.watch(octuneQueueControllerProvider));
+    final initialState = _fromQueueState(
+      ref.read(octuneQueueControllerProvider),
+    );
+    _currentSong = initialState.song;
+    _currentPosition = initialState.position;
+    _currentTotal = initialState.total;
+    return initialState;
   }
 
   Future<void> playSong(
@@ -106,11 +124,16 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
       'playSong start id=${song.id} title="${song.title}" queue=${queueSongs.length}',
     );
     await _saveCurrentProgress();
-    await _recordMixtapeEarlyExitIfNeeded(nextSongId: song.id);
+    await _recordMixtapeEarlyExitIfNeeded(
+      nextSongIdentity: queueIdentityForSong(song),
+    );
     _origin = origin;
     _songStartedAt = DateTime.now();
     try {
-      final index = queueSongs.indexWhere((s) => s.id == song.id);
+      final selectedIdentity = queueIdentityForSong(song);
+      final index = queueSongs.indexWhere(
+        (s) => queueIdentityForSong(s) == selectedIdentity,
+      );
       await ref
           .read(octuneQueueControllerProvider.notifier)
           .setSongQueue(
@@ -197,7 +220,9 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
     if (state.isLoadingStream) return;
     if (state.song?.id == nextSongId) return;
     await _saveCurrentProgress();
-    await _recordMixtapeEarlyExitIfNeeded(nextSongId: nextSongId);
+    final nextSongIdentity =
+        isYoutube ? 'youtube:$nextSongId' : 'local:$nextSongId';
+    await _recordMixtapeEarlyExitIfNeeded(nextSongIdentity: nextSongIdentity);
     try {
       await ref.read(octuneQueueControllerProvider.notifier).skipToIndex(index);
     } catch (_) {
@@ -220,6 +245,7 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }
 
   void _onQueueChanged(OctuneQueueState? previous, OctuneQueueState next) {
+    _updateState(_fromQueueState(next));
     unawaited(_syncAudioService(next));
     final previousId = previous?.currentTrack?.id;
     final nextTrack = next.currentTrack;
@@ -269,17 +295,24 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }
 
   void _showPlaybackError(String message) {
-    state = state.copyWith(playbackError: message, isLoadingStream: false);
+    _updateState(
+      state.copyWith(playbackError: message, isLoadingStream: false),
+    );
     Future.delayed(const Duration(seconds: 4), () {
-      state = state.copyWith(playbackError: null);
+      _updateState(state.copyWith(playbackError: null));
     });
   }
 
-  Future<void> _recordMixtapeEarlyExitIfNeeded({String? nextSongId}) async {
+  Future<void> _recordMixtapeEarlyExitIfNeeded({
+    String? nextSongIdentity,
+  }) async {
     final current = state.song;
     if (current == null || !current.isYoutube) return;
     if (state.origin != PlaybackOrigin.mixtape) return;
-    if (nextSongId != null && nextSongId == current.id) return;
+    if (nextSongIdentity != null &&
+        nextSongIdentity == queueIdentityForSong(current)) {
+      return;
+    }
 
     final startedAt = state.songStartedAt;
     final token = '${current.id}:${startedAt?.millisecondsSinceEpoch ?? 0}';
@@ -302,18 +335,18 @@ class NowPlayingNotifier extends _$NowPlayingNotifier {
   }
 
   Future<void> _saveCurrentProgress() async {
-    final song = state.song;
-    if (song == null || state.position <= Duration.zero) return;
+    final song = _currentSong;
+    if (song == null || _currentPosition <= Duration.zero) return;
     final now = DateTime.now();
     if (_lastProgressSavedAt != null &&
         now.difference(_lastProgressSavedAt!) < const Duration(seconds: 2)) {
       return;
     }
     _lastProgressSavedAt = now;
-    final total = state.total > Duration.zero ? state.total : song.duration;
+    final total = _currentTotal > Duration.zero ? _currentTotal : song.duration;
     await ref
         .read(historyRepositoryProvider)
-        .savePosition(song, state.position, total);
+        .savePosition(song, _currentPosition, total);
   }
 
   void _debugLog(String message) {

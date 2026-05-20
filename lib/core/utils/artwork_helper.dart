@@ -10,6 +10,7 @@ import '../theme/app_colors.dart';
 import 'media_url_helper.dart';
 
 final Map<String, Color> _dominantColorCache = {};
+final Map<String, Future<Color>> _dominantColorFutureCache = {};
 
 Future<Color> extractDominantColor(Song? song, {ApiClient? client}) async {
   if (song == null) return AppColors.raspberry;
@@ -33,10 +34,23 @@ Future<Color> extractDominantColor(Song? song, {ApiClient? client}) async {
   if (provider == null) return AppColors.raspberry;
   final cached = cacheKey == null ? null : _dominantColorCache[cacheKey];
   if (cached != null) {
-    _debugLog('cache_hit key=$cacheKey');
     return cached;
   }
+  final pending = cacheKey == null ? null : _dominantColorFutureCache[cacheKey];
+  if (pending != null) return pending;
 
+  final future = _extractAndCacheDominantColor(provider, cacheKey);
+  if (cacheKey != null) {
+    _dominantColorFutureCache[cacheKey] = future;
+    future.whenComplete(() => _dominantColorFutureCache.remove(cacheKey));
+  }
+  return future;
+}
+
+Future<Color> _extractAndCacheDominantColor(
+  ImageProvider provider,
+  String? cacheKey,
+) async {
   final watch = Stopwatch()..start();
   try {
     final palette = await PaletteGenerator.fromImageProvider(provider);
@@ -53,6 +67,12 @@ Future<Color> extractDominantColor(Song? song, {ApiClient? client}) async {
     );
     return AppColors.raspberry;
   }
+}
+
+@visibleForTesting
+void clearDominantColorCaches() {
+  _dominantColorCache.clear();
+  _dominantColorFutureCache.clear();
 }
 
 void _debugLog(String message) {

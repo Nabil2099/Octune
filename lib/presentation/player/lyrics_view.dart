@@ -92,19 +92,9 @@ class LyricsView extends ConsumerWidget {
             entry.syncedLines,
             position,
           );
-          return Column(
+          return Stack(
             children: [
-              SwitchListTile(
-                dense: true,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                title: const Text('Auto-scroll'),
-                value: settings.lyricsAutoScroll,
-                onChanged:
-                    (value) => ref
-                        .read(appSettingsProvider.notifier)
-                        .toggleLyricsAutoScroll(value),
-              ),
-              Expanded(
+              Positioned.fill(
                 child: _SyncedLyricsList(
                   lines: entry.syncedLines,
                   activeIndex: activeIndex,
@@ -118,6 +108,29 @@ class LyricsView extends ConsumerWidget {
                     }
                     ref.read(nowPlayingProvider.notifier).seekAndPlay(position);
                   },
+                ),
+              ),
+              Positioned(
+                bottom: 16,
+                right: 16,
+                child: FloatingActionButton.small(
+                  backgroundColor: settings.lyricsAutoScroll
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.surfaceContainerHigh,
+                  foregroundColor: settings.lyricsAutoScroll
+                      ? Theme.of(context).colorScheme.onPrimary
+                      : Theme.of(context).colorScheme.onSurface,
+                  onPressed: () => ref
+                      .read(appSettingsProvider.notifier)
+                      .toggleLyricsAutoScroll(!settings.lyricsAutoScroll),
+                  tooltip: settings.lyricsAutoScroll
+                      ? 'Auto-scroll is On'
+                      : 'Auto-scroll is Off',
+                  child: Icon(
+                    settings.lyricsAutoScroll
+                        ? Icons.unfold_less_rounded
+                        : Icons.unfold_more_rounded,
+                  ),
                 ),
               ),
             ],

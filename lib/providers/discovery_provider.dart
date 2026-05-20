@@ -60,12 +60,14 @@ class DiscoveryDashboard extends _$DiscoveryDashboard {
         recentlyPlayed: recentlyPlayed,
       );
       if (!ref.mounted) return;
+      final filters = _filtersForMode(selectedMode);
       final cacheKey = _cacheKey(
         selectedMode,
         seeds,
         feedback,
         excludeIds,
         context,
+        filters,
       );
       final cached = _cache[cacheKey];
       if (cached != null) {
@@ -81,6 +83,7 @@ class DiscoveryDashboard extends _$DiscoveryDashboard {
         feedback: feedback,
         context: context,
         excludeIds: excludeIds,
+        filters: filters,
         limit: 18,
       );
       if (!ref.mounted) return;
@@ -100,13 +103,17 @@ class DiscoveryDashboard extends _$DiscoveryDashboard {
     List<MixtapeFeedbackEntity> feedback,
     List<String> excludeIds,
     DiscoveryContext context,
+    Map<String, Object?> filters,
   ) {
     final seedKey = seeds.map((song) => song.youtubeId ?? song.id).join('|');
     final revision = feedback.fold<int>(
       0,
       (previous, item) => item.updatedAt > previous ? item.updatedAt : previous,
     );
-    return '${mode.apiValue}::$seedKey::$revision::${excludeIds.join('|')}::${context.cacheKey}';
+    final filterKey = filters.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('|');
+    return '${mode.apiValue}::$seedKey::$revision::${excludeIds.join('|')}::$filterKey::${context.cacheKey}';
   }
 }
 
@@ -126,8 +133,22 @@ Future<DiscoveryResponse> trackRadio(Ref ref, Song song) async {
     feedback: feedback,
     context: context,
     excludeIds: [song.youtubeId ?? song.id],
+    filters: _filtersForMode(DiscoveryMode.trackRadio),
     limit: 12,
   );
+}
+
+Map<String, Object?> _filtersForMode(DiscoveryMode mode) {
+  return switch (mode) {
+    DiscoveryMode.freshFinds => const {'novelty': 0.8, 'max_artist_repeats': 1},
+    DiscoveryMode.deepCuts => const {'novelty': 0.9, 'max_artist_repeats': 1},
+    DiscoveryMode.sameVibe => const {'novelty': 0.25, 'max_artist_repeats': 2},
+    DiscoveryMode.trackRadio => const {
+      'novelty': 0.45,
+      'max_artist_repeats': 2,
+    },
+    DiscoveryMode.mixtape => const {'novelty': 0.55, 'max_artist_repeats': 2},
+  };
 }
 
 Future<DiscoveryContext> _buildDiscoveryContext(

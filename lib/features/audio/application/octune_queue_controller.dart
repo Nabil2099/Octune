@@ -5,17 +5,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../data/models/song.dart';
+import '../../../../providers/tidal_shift_settings_provider.dart';
 import '../../../../providers/youtube_provider.dart';
 import '../../../../services/cache/youtube_cache_service.dart';
-import '../infrastructure/media_kit_audio_engine.dart';
+import '../infrastructure/just_audio_engine.dart';
 import '../domain/entities/octune_queue_state.dart';
 import '../domain/entities/octune_track.dart';
 import '../domain/enums/repeat_mode.dart';
 import 'octune_queue_ordering.dart';
 import 'queue_merge_result.dart';
 
-final mediaKitAudioEngineProvider = Provider<MediaKitAudioEngine>((ref) {
-  final engine = MediaKitAudioEngine();
+final mediaKitAudioEngineProvider = Provider<JustAudioEngine>((ref) {
+  final engine = JustAudioEngine();
   ref.onDispose(() {
     unawaited(engine.dispose());
   });
@@ -37,6 +38,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
   OctuneQueueState build() {
     final engine = ref.watch(mediaKitAudioEngineProvider);
     _sessionReady ??= _configureAudioSession();
+    unawaited(ref.read(tidalShiftSettingsProvider.future));
 
     _subscriptions.add(
       engine.positionStream.listen((position) {
@@ -410,6 +412,10 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
     return ref.read(mediaKitAudioEngineProvider).setPitch(value);
   }
 
+  Future<void> setAudioFilter(String filter) {
+    return ref.read(mediaKitAudioEngineProvider).setAudioFilter(filter);
+  }
+
   Future<QueueMergeResult> _insertSong(Song song, int index) {
     return _runMutation(() async {
       final track = OctuneTrack.fromSong(song);
@@ -469,6 +475,18 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
     if (current == null) return;
 
     try {
+      final fadeSeconds = ref
+          .read(tidalShiftSettingsProvider)
+          .maybeWhen(
+            data: (seconds) => seconds,
+            orElse: () => defaultTidalShiftSeconds,
+          );
+      final fadeDuration = Duration(milliseconds: (fadeSeconds * 1000) ~/ 2);
+
+      if (fadeDuration > Duration.zero) {
+        await _runTidalShiftFade(1.0, 0.0, fadeDuration);
+      }
+
       final resolved = await _resolvePlayable(current);
       if (generation != _generation) return;
       _replaceCurrentTrack(resolved);
@@ -485,6 +503,13 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
                 : state.duration,
         error: null,
       );
+
+      if (fadeDuration > Duration.zero) {
+        await _runTidalShiftFade(0.0, 1.0, fadeDuration);
+      } else {
+        await ref.read(mediaKitAudioEngineProvider).setVolume(1.0);
+      }
+
       _prefetchUpcoming();
     } catch (error) {
       if (generation != _generation) return;
@@ -494,7 +519,23 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
         isLoading: false,
         isPlaying: false,
       );
+      await ref.read(mediaKitAudioEngineProvider).setVolume(1.0);
       rethrow;
+    }
+  }
+
+  Future<void> _runTidalShiftFade(
+    double start,
+    double end,
+    Duration duration,
+  ) async {
+    final engine = ref.read(mediaKitAudioEngineProvider);
+    final steps = 15;
+    final stepDuration = duration ~/ steps;
+    for (int i = 0; i <= steps; i++) {
+      final vol = start + (end - start) * (i / steps);
+      await engine.setVolume(vol);
+      await Future<void>.delayed(stepDuration);
     }
   }
 

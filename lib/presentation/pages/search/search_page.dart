@@ -14,6 +14,7 @@ import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/search_provider.dart';
 import '../../../providers/song_provider.dart';
+import '../../../services/audio/audio_queue_manager.dart';
 import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/song_tile.dart';
 
@@ -30,13 +31,16 @@ enum _SearchSongAction {
 enum _SearchFilter { all, local, youtube, favorites }
 
 List<Song> buildPlaybackWindow(List<Song> songs, Song selected) {
-  final index = songs.indexWhere((song) => song.id == selected.id);
+  final selectedIdentity = queueIdentityForSong(selected);
+  final index = songs.indexWhere(
+    (song) => queueIdentityForSong(song) == selectedIdentity,
+  );
   if (index == -1) return [selected];
 
   final start = (index - 5).clamp(0, songs.length);
   final end = (index + 26).clamp(0, songs.length);
   final window = songs.sublist(start, end);
-  if (!window.any((song) => song.id == selected.id)) {
+  if (!window.any((song) => queueIdentityForSong(song) == selectedIdentity)) {
     return [selected, ...window];
   }
   return window;
@@ -298,154 +302,154 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 920),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Search',
-                        style: Theme.of(context).textTheme.displaySmall
-                            ?.copyWith(fontWeight: FontWeight.w900),
-                      ),
-                      const SizedBox(height: 12),
-                      _SearchField(
-                        controller: _controller,
-                        onSubmitted: _submitSearch,
-                        onClear: _clearSearch,
-                      ),
-                      const SizedBox(height: 8),
-                      AnimatedCrossFade(
-                        duration: const Duration(milliseconds: 220),
-                        crossFadeState:
-                            _showLinkSearch
-                                ? CrossFadeState.showSecond
-                                : CrossFadeState.showFirst,
-                        firstChild: Align(
-                          alignment: Alignment.centerLeft,
-                          child: FilledButton.tonalIcon(
-                            onPressed: _toggleLinkSearch,
-                            icon: const Icon(Icons.link_rounded),
-                            label: const Text('Paste YouTube link'),
-                          ),
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Search',
+                          style: Theme.of(context).textTheme.displaySmall
+                              ?.copyWith(fontWeight: FontWeight.w900),
                         ),
-                        secondChild: _YoutubeLinkField(
-                          controller: _linkController,
-                          onSubmitted: _submitLinkSearch,
-                          onClear: _clearLinkSearch,
-                          onCollapse: _toggleLinkSearch,
+                        const SizedBox(height: 12),
+                        _SearchField(
+                          controller: _controller,
+                          onSubmitted: _submitSearch,
+                          onClear: _clearSearch,
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      _SearchFilters(
-                        selected: _filter,
-                        onSelected:
-                            (filter) => setState(() => _filter = filter),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: searchState.when(
-                    loading:
-                        () => const _SearchStatus(
-                          icon: Icons.search_rounded,
-                          title: 'Searching...',
-                          message:
-                              'Looking through your library and YouTube Music.',
-                          showSpinner: true,
-                        ),
-                    error:
-                        (error, _) => _SearchStatus(
-                          icon: Icons.cloud_off_rounded,
-                          title: 'Search failed',
-                          message: '$error',
-                          actionLabel: 'Try again',
-                          onAction: _retrySearch,
-                        ),
-                    data: (results) {
-                      final filtered = _filteredResults(results, favorites);
-                      if (filtered.local.isEmpty && filtered.youtube.isEmpty) {
-                        final hasQuery =
-                            _controller.text.trim().isNotEmpty ||
-                            (_linkSearchActive &&
-                                _linkController.text.trim().isNotEmpty);
-                        if (!hasQuery) {
-                          return _SearchDiscovery(onQuery: _searchSuggestion);
-                        }
-                        return _SearchStatus(
-                          icon:
-                              hasQuery
-                                  ? Icons.music_off_rounded
-                                  : Icons.search_rounded,
-                          title: hasQuery ? 'No songs found' : 'Find a track',
-                          message:
-                              hasQuery
-                                  ? 'Try a different title, artist, spelling, or YouTube link.'
-                                  : 'Search your local library and YouTube Music, or paste a YouTube link.',
-                        );
-                      }
-
-                      return CustomScrollView(
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 132),
-                            sliver: SliverMainAxisGroup(
-                              slivers: [
-                                if (filtered.local.isNotEmpty)
-                                  _ResultSection(
-                                    title:
-                                        _filter == _SearchFilter.favorites
-                                            ? 'Favorites'
-                                            : 'Local',
-                                    songs: filtered.local,
-                                    onTap: (song) {
-                                      final queue = buildPlaybackWindow(
-                                        filtered.local,
-                                        song,
-                                      );
-                                      _debugPlaybackTap(
-                                        scope: 'local',
-                                        songs: filtered.local,
-                                        queue: queue,
-                                        selected: song,
-                                      );
-                                      ref
-                                          .read(nowPlayingProvider.notifier)
-                                          .playSong(song, queue);
-                                    },
-                                    onAction: _handleSongAction,
-                                  ),
-                                if (filtered.youtube.isNotEmpty)
-                                  _ResultSection(
-                                    title: 'YouTube Music',
-                                    songs: filtered.youtube,
-                                    onTap: (song) {
-                                      final queue = buildPlaybackWindow(
-                                        filtered.youtube,
-                                        song,
-                                      );
-                                      _debugPlaybackTap(
-                                        scope: 'youtube',
-                                        songs: filtered.youtube,
-                                        queue: queue,
-                                        selected: song,
-                                      );
-                                      ref
-                                          .read(nowPlayingProvider.notifier)
-                                          .playSong(song, queue);
-                                    },
-                                    onAction: _handleSongAction,
-                                  ),
-                              ],
+                        const SizedBox(height: 8),
+                        AnimatedCrossFade(
+                          duration: const Duration(milliseconds: 220),
+                          crossFadeState:
+                              _showLinkSearch
+                                  ? CrossFadeState.showSecond
+                                  : CrossFadeState.showFirst,
+                          firstChild: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _toggleLinkSearch,
+                              icon: const Icon(Icons.link_rounded),
+                              label: const Text('Paste YouTube link'),
                             ),
                           ),
-                        ],
-                      );
-                    },
+                          secondChild: _YoutubeLinkField(
+                            controller: _linkController,
+                            onSubmitted: _submitLinkSearch,
+                            onClear: _clearLinkSearch,
+                            onCollapse: _toggleLinkSearch,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _SearchFilters(
+                          selected: _filter,
+                          onSelected:
+                              (filter) => setState(() => _filter = filter),
+                        ),
+                      ],
+                    ),
                   ),
+                ),
+                ...searchState.when(
+                  loading:
+                      () => [
+                        const SliverFillRemaining(
+                          child: Center(child: CircularProgressIndicator()),
+                        ),
+                      ],
+                  error:
+                      (error, stack) => [
+                        SliverFillRemaining(
+                          child: _SearchStatus(
+                            icon: Icons.error_outline_rounded,
+                            title: 'Search Failed',
+                            message: error.toString(),
+                            actionLabel: 'Retry',
+                            onAction: _retrySearch,
+                          ),
+                        ),
+                      ],
+                  data: (results) {
+                    final filtered = _filteredResults(results, favorites);
+                    if (filtered.local.isEmpty && filtered.youtube.isEmpty) {
+                      final hasQuery =
+                          _controller.text.trim().isNotEmpty ||
+                          (_linkSearchActive &&
+                              _linkController.text.trim().isNotEmpty);
+                      if (!hasQuery) {
+                        return [
+                          SliverToBoxAdapter(
+                            child: _SearchDiscovery(onQuery: _searchSuggestion),
+                          ),
+                        ];
+                      }
+                      return [
+                        const SliverFillRemaining(
+                          child: _SearchStatus(
+                            icon: Icons.music_off_rounded,
+                            title: 'No Results',
+                            message:
+                                'Try searching local files or YouTube Music.',
+                          ),
+                        ),
+                      ];
+                    }
+
+                    return [
+                      SliverMainAxisGroup(
+                        slivers: [
+                          if (filtered.local.isNotEmpty)
+                            _ResultSection(
+                              title:
+                                  _filter == _SearchFilter.favorites
+                                      ? 'Favorites'
+                                      : 'Local',
+                              songs: filtered.local,
+                              onTap: (song) {
+                                final queue = buildPlaybackWindow(
+                                  filtered.local,
+                                  song,
+                                );
+                                _debugPlaybackTap(
+                                  scope: 'local',
+                                  songs: filtered.local,
+                                  queue: queue,
+                                  selected: song,
+                                );
+                                ref
+                                    .read(nowPlayingProvider.notifier)
+                                    .playSong(song, queue);
+                              },
+                              onAction: _handleSongAction,
+                            ),
+                          if (filtered.youtube.isNotEmpty)
+                            _ResultSection(
+                              title: 'YouTube Music',
+                              songs: filtered.youtube,
+                              onTap: (song) {
+                                final queue = buildPlaybackWindow(
+                                  filtered.youtube,
+                                  song,
+                                );
+                                _debugPlaybackTap(
+                                  scope: 'youtube',
+                                  songs: filtered.youtube,
+                                  queue: queue,
+                                  selected: song,
+                                );
+                                ref
+                                    .read(nowPlayingProvider.notifier)
+                                    .playSong(song, queue);
+                              },
+                              onAction: _handleSongAction,
+                            ),
+                        ],
+                      ),
+                    ];
+                  },
                 ),
               ],
             ),
@@ -490,10 +494,13 @@ void _debugPlaybackTap({
   required Song selected,
 }) {
   if (!kDebugMode) return;
-  final selectedIndex = songs.indexWhere((song) => song.id == selected.id);
+  final selectedIdentity = queueIdentityForSong(selected);
+  final selectedIndex = songs.indexWhere(
+    (song) => queueIdentityForSong(song) == selectedIdentity,
+  );
   debugPrint(
     '[SearchPlayback] scope=$scope results=${songs.length} '
-    'queue=${queue.length} selectedIndex=$selectedIndex id=${selected.id}',
+    'queue=${queue.length} selectedIndex=$selectedIndex id=$selectedIdentity',
   );
 }
 
@@ -680,7 +687,7 @@ class _SearchFilters extends StatelessWidget {
   }
 }
 
-class _FilterChipButton extends StatelessWidget {
+class _FilterChipButton extends StatefulWidget {
   const _FilterChipButton({
     required this.label,
     required this.selected,
@@ -692,13 +699,115 @@ class _FilterChipButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_FilterChipButton> createState() => _FilterChipButtonState();
+}
+
+class _FilterChipButtonState extends State<_FilterChipButton>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _glowController;
+
+  @override
+  void initState() {
+    super.initState();
+    _glowController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    );
+    if (widget.selected) {
+      _glowController.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _FilterChipButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected != oldWidget.selected) {
+      if (widget.selected) {
+        _glowController.repeat(reverse: true);
+      } else {
+        _glowController.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _glowController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: selected,
-        onSelected: (_) => onTap(),
+      padding: const EdgeInsets.only(right: 10),
+      child: AnimatedBuilder(
+        animation: _glowController,
+        builder: (context, child) {
+          final glowVal = _glowController.value;
+          final borderGlowColor =
+              Color.lerp(
+                const Color(0xFF00FFCC), // Bioluminescent neon cyan
+                const Color(0xFF00BFFF), // Deep-sea teal/blue
+                glowVal,
+              )!;
+
+          return GestureDetector(
+            onTap: widget.onTap,
+            child: AnimatedScale(
+              scale: widget.selected ? 1.05 : 1.0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutBack,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeInOut,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  color:
+                      widget.selected
+                          ? colorScheme.primary.withValues(alpha: 0.16)
+                          : AppColors.surfaceGlass.withValues(alpha: 0.4),
+                  border: Border.all(
+                    color:
+                        widget.selected
+                            ? borderGlowColor.withValues(alpha: 0.8)
+                            : AppColors.borderSubtle,
+                    width: widget.selected ? 1.6 : 1.0,
+                  ),
+                  boxShadow:
+                      widget.selected
+                          ? [
+                            BoxShadow(
+                              color: borderGlowColor.withValues(
+                                alpha: 0.15 + (glowVal * 0.18),
+                              ),
+                              blurRadius: 10 + (glowVal * 8),
+                              spreadRadius: 1 + (glowVal * 1.5),
+                            ),
+                          ]
+                          : null,
+                ),
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontWeight:
+                        widget.selected ? FontWeight.w900 : FontWeight.w500,
+                    color:
+                        widget.selected
+                            ? colorScheme.primary
+                            : AppColors.textMuted,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -711,63 +820,58 @@ class _SearchDiscovery extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 132),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceGlass.withValues(alpha: 0.52),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppColors.borderSubtle),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.travel_explore_rounded,
-                size: 42,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Find your next track',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Search your local library and YouTube Music, or explore a mood.',
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children:
-                    const [
-                      'Chill',
-                      'Focus',
-                      'Workout',
-                      'Night Drive',
-                      'Sad',
-                      'Energy',
-                    ].map((query) {
-                      return ActionChip(
-                        avatar: const Icon(
-                          Icons.auto_awesome_rounded,
-                          size: 18,
-                        ),
-                        label: Text(query),
-                        onPressed: () => onQuery(query),
-                      );
-                    }).toList(),
-              ),
-            ],
-          ),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceGlass.withValues(alpha: 0.52),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.borderSubtle),
         ),
-      ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.travel_explore_rounded,
+              size: 42,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Find your next track',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Search your local library and YouTube Music, or explore a mood.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children:
+                  const [
+                    'Chill',
+                    'Focus',
+                    'Workout',
+                    'Night Drive',
+                    'Energy',
+                  ].map((query) {
+                    return ActionChip(
+                      avatar: const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: Text(query),
+                      onPressed: () => onQuery(query),
+                    );
+                  }).toList(),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -919,7 +1023,6 @@ class _SearchStatus extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.message,
-    this.showSpinner = false,
     this.actionLabel,
     this.onAction,
   });
@@ -927,7 +1030,6 @@ class _SearchStatus extends StatelessWidget {
   final IconData icon;
   final String title;
   final String message;
-  final bool showSpinner;
   final String? actionLabel;
   final VoidCallback? onAction;
 
@@ -941,18 +1043,11 @@ class _SearchStatus extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (showSpinner)
-                const SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: CircularProgressIndicator(strokeWidth: 3),
-                )
-              else
-                Icon(
-                  icon,
-                  size: 42,
-                  color: AppColors.brightLight.withValues(alpha: 0.58),
-                ),
+              Icon(
+                icon,
+                size: 42,
+                color: AppColors.brightLight.withValues(alpha: 0.58),
+              ),
               const SizedBox(height: 16),
               Text(
                 title,

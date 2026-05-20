@@ -16,6 +16,7 @@ import numpy as np
 
 from models.schemas import (
     DiscoveryContext,
+    DiscoveryFilters,
     DiscoveryItem,
     DiscoveryRequest,
     DiscoveryResponse,
@@ -45,6 +46,15 @@ class _DiscoveredCandidate:
     song: RecommendationSong
     source_seed_id: str
     depth: int = 1
+
+
+@dataclass(slots=True)
+class _DiscoveryFilterConfig:
+    mood: str | None = None
+    energy: str | None = None
+    novelty: float = 0.5
+    avoid_artists: frozenset[str] = frozenset()
+    max_artist_repeats: int | None = None
 
 
 @lru_cache(maxsize=1)
@@ -183,6 +193,7 @@ def create_discovery(request: DiscoveryRequest) -> DiscoveryResponse:
         for feedback in request.feedback
         if feedback.youtube_id
     }
+    filters = _discovery_filters(request.filters)
     exclude_ids = set(request.exclude_ids)
     exclude_ids.update(song.youtube_id or song.id for song in seeds)
 
@@ -208,6 +219,7 @@ def create_discovery(request: DiscoveryRequest) -> DiscoveryResponse:
         feedback_by_id=feedback_by_id,
         context=request.context,
         mode=mode,
+        filters=filters,
         limit=max(6, min(request.limit, 36)),
     )
     sections = _discovery_sections(scored, mode, request.limit)
@@ -307,6 +319,7 @@ def _score_discovery_candidates(
     feedback_by_id: dict[str, RecommendationFeedback],
     context: DiscoveryContext | None,
     mode: str,
+    filters: _DiscoveryFilterConfig,
     limit: int,
 ) -> list[DiscoveryItem]:
     candidate_songs = [candidate.song for candidate in candidates]
@@ -324,18 +337,28 @@ def _score_discovery_candidates(
     scored: list[DiscoveryItem] = []
     for index, candidate in enumerate(candidates):
         song = candidate.song
+        if _norm(song.artist) in filters.avoid_artists:
+            continue
         semantic_score = _cosine(profile_vector, candidate_vectors[index])
         feedback_score = _feedback_score(song, feedback_by_id)
         context_score = _context_score(song, context)
         novelty_score = _novelty_score(song, seed_artists, candidate.depth, mode)
         mode_score = _mode_score(song, semantic_score, candidate.depth, mode)
-        total = semantic_score + feedback_score + context_score + novelty_score + mode_score
+        filter_score = _filter_score(song, candidate.depth, filters)
+        total = (
+            semantic_score
+            + feedback_score
+            + context_score
+            + novelty_score
+            + mode_score
+            + filter_score
+        )
         badges = _discovery_badges(
             song=song,
             semantic_score=semantic_score,
             feedback_score=feedback_score,
             context_score=context_score,
-            novelty_score=novelty_score,
+            novelty_score=novelty_score + filter_score,
             depth=candidate.depth,
             mode=mode,
         )
@@ -356,7 +379,53 @@ def _score_discovery_candidates(
         )
 
     scored.sort(key=lambda item: item.score, reverse=True)
-    return _diversify_discovery(scored, limit)
+    return _diversify_discovery(
+        scored,
+        limit,
+        max_artist_repeats=filters.max_artist_repeats,
+    )
+
+
+def _discovery_filters(filters: DiscoveryFilters | None) -> _DiscoveryFilterConfig:
+    if filters is None:
+        return _DiscoveryFilterConfig()
+
+    novelty = filters.novelty if filters.novelty is not None else 0.5
+    novelty = max(0.0, min(float(novelty), 1.0))
+    max_artist_repeats = filters.max_artist_repeats
+    if max_artist_repeats is not None:
+        max_artist_repeats = max(1, min(int(max_artist_repeats), 5))
+
+    return _DiscoveryFilterConfig(
+        mood=_norm(filters.mood),
+        energy=_norm(filters.energy),
+        novelty=novelty,
+        avoid_artists=frozenset(
+            _norm(artist) for artist in filters.avoid_artists if _norm(artist)
+        ),
+        max_artist_repeats=max_artist_repeats,
+    )
+
+
+def _filter_score(
+    song: RecommendationSong,
+    depth: int,
+    filters: _DiscoveryFilterConfig,
+) -> float:
+    score = 0.0
+    if filters.novelty >= 0.65:
+        score += 0.10 if depth > 1 else -0.03
+    elif filters.novelty <= 0.25:
+        score += 0.06 if depth == 1 else -0.04
+
+    text = _song_text(song).lower()
+    if filters.mood and filters.mood in text:
+        score += 0.06
+    if filters.energy == "high" and (song.duration_ms == 0 or song.duration_ms >= 150_000):
+        score += 0.04
+    if filters.energy == "low" and 0 < song.duration_ms <= 240_000:
+        score += 0.03
+    return score
 
 
 def _discovery_profile(
@@ -523,6 +592,7 @@ def _discovery_reason(
 def _diversify_discovery(
     scored: list[DiscoveryItem],
     limit: int,
+    max_artist_repeats: int | None = None,
 ) -> list[DiscoveryItem]:
     remaining = scored[:]
     selected: list[DiscoveryItem] = []
@@ -536,12 +606,21 @@ def _diversify_discovery(
             artist = _norm(item.song.artist)
             seed = item.source_seed_id or ""
             artist_count = artist_counts.get(artist, 0) if artist else 0
+            if (
+                max_artist_repeats is not None
+                and artist
+                and artist_count >= max_artist_repeats
+            ):
+                continue
             seed_count = seed_counts.get(seed, 0) if seed else 0
             early_penalty = 0.10 if artist_count and len(selected) < 8 else 0.0
             adjusted = item.score - artist_count * 0.18 - seed_count * 0.05 - early_penalty
             if adjusted > best_adjusted:
                 best_adjusted = adjusted
                 best_index = index
+
+        if best_adjusted == -999.0:
+            break
 
         item = remaining.pop(best_index)
         item.score = round(float(best_adjusted), 4)
@@ -788,10 +867,20 @@ def _discovery_cache_key(
         for item in sorted(request.feedback, key=lambda entry: entry.youtube_id)
     )
     exclude_key = "|".join(sorted(request.exclude_ids))
-    filters_key = "|".join(f"{key}={value}" for key, value in sorted(request.filters.items()))
+    filters_key = _discovery_filters_cache_key(request.filters)
     context_key = _discovery_context_cache_key(request.context)
     digest = sha1(f"{feedback_key}:{exclude_key}:{filters_key}:{context_key}".encode("utf-8")).hexdigest()
     return f"{mode}:{seed_key}:{request.limit}:{digest}"
+
+
+def _discovery_filters_cache_key(filters: DiscoveryFilters | None) -> str:
+    normalized = _discovery_filters(filters)
+    avoid = ",".join(sorted(normalized.avoid_artists))
+    return (
+        f"mood={normalized.mood or ''}|energy={normalized.energy or ''}|"
+        f"novelty={normalized.novelty:.2f}|avoid={avoid}|"
+        f"max_artist_repeats={normalized.max_artist_repeats or ''}"
+    )
 
 
 def _discovery_context_cache_key(context: DiscoveryContext | None) -> str:

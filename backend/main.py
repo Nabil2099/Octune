@@ -419,12 +419,20 @@ async def audio(
 )
 async def recommendations(payload: RecommendationRequest):
     """Ranks candidate songs with sentence-transformers/all-MiniLM-L6-v2."""
+    started = time.perf_counter()
     try:
-        return await _run_blocking(
+        response = await _run_blocking(
             recommend_music,
             payload,
             timeout=RECOMMENDATION_TIMEOUT_SECONDS,
         )
+        logger.info(
+            "/recommendations candidates=%d results=%d duration_ms=%d",
+            len(payload.candidates),
+            len(response.recommendations),
+            int((time.perf_counter() - started) * 1000),
+        )
+        return response
     except HTTPException:
         raise
     except Exception as exc:
@@ -441,12 +449,20 @@ async def recommendations(payload: RecommendationRequest):
 )
 async def mixtape(payload: MixtapeRequest):
     """Discovers related YouTube Music tracks and ranks them against recent YouTube seeds."""
+    started = time.perf_counter()
     try:
-        return await _run_blocking(
+        response = await _run_blocking(
             create_mixtape,
             payload,
             timeout=MIXTAPE_TIMEOUT_SECONDS,
         )
+        logger.info(
+            "/mixtape seeds=%d results=%d duration_ms=%d",
+            len(payload.seeds),
+            len(response.recommendations),
+            int((time.perf_counter() - started) * 1000),
+        )
+        return response
     except HTTPException:
         raise
     except Exception as exc:
@@ -463,12 +479,23 @@ async def mixtape(payload: MixtapeRequest):
 )
 async def discovery(payload: DiscoveryRequest):
     """Discovers deeper YouTube recommendations for dashboards and track radio."""
+    started = time.perf_counter()
     try:
-        return await _run_blocking(
+        response = await _run_blocking(
             create_discovery,
             payload,
             timeout=DISCOVERY_TIMEOUT_SECONDS,
         )
+        item_count = sum(len(section.items) for section in response.sections)
+        logger.info(
+            "/discovery mode=%s seeds=%d sections=%d items=%d duration_ms=%d",
+            payload.mode,
+            len(payload.seeds),
+            len(response.sections),
+            item_count,
+            int((time.perf_counter() - started) * 1000),
+        )
+        return response
     except HTTPException:
         raise
     except Exception as exc:

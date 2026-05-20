@@ -35,32 +35,28 @@ class PlaylistMutations extends _$PlaylistMutations {
   AsyncValue<void> build() => const AsyncData(null);
 
   Future<void> create(String name) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.create(name);
     });
   }
 
   Future<void> rename(int id, String name) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.rename(id, name);
     });
   }
 
   Future<void> delete(int id) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.delete(id);
     });
   }
 
   Future<void> addSong(int playlistId, int songId) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.addSong(playlistId, songId);
     });
@@ -68,26 +64,30 @@ class PlaylistMutations extends _$PlaylistMutations {
 
   /// Adds any song (local or YouTube) to a playlist.
   Future<void> addSongModel(int playlistId, Song song) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.addSongModel(playlistId, song);
     });
   }
 
   Future<void> removeSong(int playlistId, int songId) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.removeSong(playlistId, songId);
     });
   }
 
   Future<void> reorderSongs(int playlistId, List<int> orderedSongIds) async {
-    state = const AsyncLoading();
-    state = await AsyncValue.guard(() async {
+    await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
       await repo.reorderSongs(playlistId, orderedSongIds);
     });
+  }
+
+  Future<void> _runMutation(Future<void> Function() operation) async {
+    state = const AsyncLoading();
+    final result = await AsyncValue.guard(operation);
+    if (!ref.mounted) return;
+    state = result;
   }
 }

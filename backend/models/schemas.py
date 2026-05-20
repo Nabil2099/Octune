@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # ── Search ────────────────────────────────────────────────────────────
@@ -141,6 +141,14 @@ class MixtapeRequest(BaseModel):
     limit: int = 12
 
 
+class DiscoveryFilters(BaseModel):
+    mood: str | None = None
+    energy: str | None = None
+    novelty: float | None = None
+    avoid_artists: list[str] = Field(default_factory=list)
+    max_artist_repeats: int | None = None
+
+
 class DiscoveryRequest(BaseModel):
     mode: str = "mixtape"
     seeds: list[RecommendationSong]
@@ -148,7 +156,7 @@ class DiscoveryRequest(BaseModel):
     context: DiscoveryContext | None = None
     exclude_ids: list[str] = []
     limit: int = 12
-    filters: dict[str, str | bool | int | float] = {}
+    filters: DiscoveryFilters = Field(default_factory=DiscoveryFilters)
 
 
 class RecommendationItem(BaseModel):

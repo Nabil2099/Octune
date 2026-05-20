@@ -13,6 +13,7 @@ import '../../presentation/pages/library/album_detail_page.dart';
 import '../../presentation/pages/library/artist_detail_page.dart';
 import '../../presentation/pages/splash/splash_page.dart';
 import '../../presentation/player/mini_player.dart';
+import '../../presentation/player/queue_preview_page.dart';
 import '../../presentation/widgets/octun_nav_bar.dart';
 
 final router = GoRouter(
@@ -46,6 +47,7 @@ final router = GoRouter(
       path: '/artist/:id',
       builder: (_, s) => ArtistDetailPage(id: s.pathParameters['id']!),
     ),
+    GoRoute(path: '/queue', builder: (_, _) => const QueuePreviewPage()),
   ],
 );
 

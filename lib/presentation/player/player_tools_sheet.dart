@@ -5,6 +5,7 @@ import '../../providers/effects_provider.dart';
 import '../../providers/now_playing_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/sleep_timer_provider.dart';
+import '../../services/audio/audio_effects.dart';
 
 class PlayerToolsSheet extends ConsumerWidget {
   const PlayerToolsSheet({super.key});
@@ -156,6 +157,8 @@ class PlayerToolsSheet extends ConsumerWidget {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 16),
+                    _EqualizerPanel(effects: effects),
                   ],
                 ),
               ),
@@ -191,6 +194,143 @@ class PlayerToolsSheet extends ConsumerWidget {
       PlayerRepeatMode.one => 'Repeat One',
       PlayerRepeatMode.all => 'Repeat All',
     };
+  }
+}
+
+class _EqualizerPanel extends StatefulWidget {
+  const _EqualizerPanel({required this.effects});
+
+  final AudioEffects effects;
+
+  @override
+  State<_EqualizerPanel> createState() => _EqualizerPanelState();
+}
+
+class _EqualizerPanelState extends State<_EqualizerPanel> {
+  static const _presets = [
+    (name: 'Flat', values: [0.0, 0.0, 0.0, 0.0, 0.0]),
+    (name: 'Deep Sea', values: [8.0, 4.0, -2.0, -6.0, -12.0]),
+    (name: 'Bass Boost', values: [10.0, 5.0, 0.0, 0.0, 0.0]),
+    (name: 'Vocal Focus', values: [-4.0, 0.0, 6.0, 4.0, -2.0]),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final eq = widget.effects;
+    if (!eq.isEqualizerSupported) {
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.tune_rounded),
+        title: const Text('Equalizer'),
+        subtitle: const Text('Coming soon for the current audio engine.'),
+      );
+    }
+
+    final bands = [
+      (label: '60 Hz', value: eq.gain60, index: 0),
+      (label: '230 Hz', value: eq.gain230, index: 1),
+      (label: '910 Hz', value: eq.gain910, index: 2),
+      (label: '4 kHz', value: eq.gain4k, index: 3),
+      (label: '14 kHz', value: eq.gain14k, index: 4),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Equalizer', style: Theme.of(context).textTheme.titleSmall),
+            Switch(
+              value: eq.eqEnabled,
+              onChanged: (value) async {
+                await eq.setEqualizerEnabled(value);
+                if (mounted) setState(() {});
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (eq.eqEnabled) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children:
+                  _presets.map((preset) {
+                    final isSelected = _matchesPreset(preset.values);
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(preset.name),
+                        selected: isSelected,
+                        onSelected: (selected) async {
+                          if (selected) {
+                            await eq.setBands(
+                              g60: preset.values[0],
+                              g230: preset.values[1],
+                              g910: preset.values[2],
+                              g4k: preset.values[3],
+                              g14k: preset.values[4],
+                            );
+                            if (mounted) setState(() {});
+                          }
+                        },
+                      ),
+                    );
+                  }).toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final band in bands)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 54,
+                    child: Text(
+                      band.label,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: band.value,
+                      min: -12.0,
+                      max: 12.0,
+                      divisions: 24,
+                      label: '${band.value.toStringAsFixed(1)} dB',
+                      onChanged: (val) async {
+                        await eq.setBand(band.index, val);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: 48,
+                    child: Text(
+                      '${band.value > 0 ? '+' : ''}${band.value.toStringAsFixed(1)} dB',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  bool _matchesPreset(List<double> values) {
+    final eq = widget.effects;
+    return (eq.gain60 - values[0]).abs() < 0.1 &&
+        (eq.gain230 - values[1]).abs() < 0.1 &&
+        (eq.gain910 - values[2]).abs() < 0.1 &&
+        (eq.gain4k - values[3]).abs() < 0.1 &&
+        (eq.gain14k - values[4]).abs() < 0.1;
   }
 }
 

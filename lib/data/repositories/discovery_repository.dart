@@ -19,6 +19,7 @@ class DiscoveryRepository {
     required List<MixtapeFeedbackEntity> feedback,
     DiscoveryContext? context,
     List<String> excludeIds = const [],
+    Map<String, Object?> filters = const {},
     int limit = 18,
   }) async {
     final payload = {
@@ -27,7 +28,7 @@ class DiscoveryRepository {
       'feedback': feedback.map(_feedbackToJson).toList(),
       'exclude_ids': excludeIds,
       'limit': limit,
-      'filters': const <String, Object>{},
+      'filters': filters,
     };
     if (context != null && !context.isEmpty) {
       payload['context'] = context.toJson();

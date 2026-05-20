@@ -20,17 +20,41 @@ import '../../widgets/playlist_card.dart';
 import '../../widgets/song_artwork.dart';
 import '../../widgets/song_tile.dart';
 
-class LibraryPage extends ConsumerWidget {
+class LibraryPage extends ConsumerStatefulWidget {
   const LibraryPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Library'),
-          actions: [
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _LibraryPageState extends ConsumerState<LibraryPage>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showRefresh = _tabController.index == 2;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Library'),
+        actions: [
+          if (showRefresh)
             IconButton.filled(
               onPressed: () {
                 ref.read(discoveryDashboardProvider.notifier).refresh();
@@ -38,57 +62,58 @@ class LibraryPage extends ConsumerWidget {
               icon: const Icon(Icons.refresh_rounded),
               tooltip: 'Refresh Discovery',
             ),
-            IconButton.filledTonal(
-              onPressed: () async {
-                final controller = TextEditingController();
-                final name = await showDialog<String>(
-                  context: context,
-                  builder:
-                      (context) => AlertDialog(
-                        title: const Text('Create Playlist'),
-                        content: TextField(
-                          controller: controller,
-                          decoration: const InputDecoration(
-                            hintText: 'Playlist name',
-                          ),
+          IconButton.filledTonal(
+            onPressed: () async {
+              final controller = TextEditingController();
+              final name = await showDialog<String>(
+                context: context,
+                builder:
+                    (context) => AlertDialog(
+                      title: const Text('Create Playlist'),
+                      content: TextField(
+                        controller: controller,
+                        decoration: const InputDecoration(
+                          hintText: 'Playlist name',
                         ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed:
-                                () => Navigator.of(
-                                  context,
-                                ).pop(controller.text.trim()),
-                            child: const Text('Create'),
-                          ),
-                        ],
                       ),
-                );
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed:
+                              () => Navigator.of(
+                                context,
+                              ).pop(controller.text.trim()),
+                          child: const Text('Create'),
+                        ),
+                      ],
+                    ),
+              );
 
-                final playlistName = (name ?? '').trim();
-                if (playlistName.isEmpty) return;
-                await ref
-                    .read(playlistMutationsProvider.notifier)
-                    .create(playlistName);
-              },
-              icon: const Icon(Icons.playlist_add_rounded),
-            ),
-            const SizedBox(width: 8),
-          ],
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'Favorites'),
-              Tab(text: 'Playlists'),
-              Tab(text: 'Mixtape'),
-            ],
+              final playlistName = (name ?? '').trim();
+              if (playlistName.isEmpty) return;
+              await ref
+                  .read(playlistMutationsProvider.notifier)
+                  .create(playlistName);
+            },
+            icon: const Icon(Icons.playlist_add_rounded),
           ),
+          const SizedBox(width: 8),
+        ],
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(text: 'Favorites'),
+            Tab(text: 'Playlists'),
+            Tab(text: 'Mixtape'),
+          ],
         ),
-        body: const TabBarView(
-          children: [_FavoritesTab(), _PlaylistsTab(), _MixtapeTab()],
-        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: const [_FavoritesTab(), _PlaylistsTab(), _MixtapeTab()],
       ),
     );
   }
@@ -136,8 +161,37 @@ class _MixtapeTab extends ConsumerWidget {
           children: [
             _CurrentVibeHeader(seeds: youtubeSeeds),
             const SizedBox(height: 12),
-            _DiscoveryModeChips(selectedMode: selectedMode),
-            const SizedBox(height: 14),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children:
+                    DiscoveryMode.values.map((mode) {
+                      final isSelected = selectedMode == mode;
+                      final label = switch (mode) {
+                        DiscoveryMode.mixtape => 'Mixtape',
+                        DiscoveryMode.freshFinds => 'Fresh Finds',
+                        DiscoveryMode.deepCuts => 'Deep Cuts',
+                        DiscoveryMode.sameVibe => 'Same Vibe',
+                        DiscoveryMode.trackRadio => 'Track Radio',
+                      };
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: isSelected,
+                          onSelected: (selected) {
+                            if (selected) {
+                              ref
+                                  .read(discoveryDashboardProvider.notifier)
+                                  .refresh(mode: mode);
+                            }
+                          },
+                        ),
+                      );
+                    }).toList(),
+              ),
+            ),
+            const SizedBox(height: 16),
             ...response.sections.map((section) {
               final queue = section.items.map((item) => item.song).toList();
               return _DiscoverySectionView(
@@ -236,42 +290,6 @@ class _CurrentVibeHeader extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _DiscoveryModeChips extends ConsumerWidget {
-  const _DiscoveryModeChips({required this.selectedMode});
-
-  final DiscoveryMode selectedMode;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    const modes = [
-      DiscoveryMode.freshFinds,
-      DiscoveryMode.sameVibe,
-      DiscoveryMode.deepCuts,
-      DiscoveryMode.mixtape,
-    ];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children:
-            modes.map((mode) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  label: Text(mode.label),
-                  selected: selectedMode == mode,
-                  onSelected: (_) {
-                    ref
-                        .read(discoveryDashboardProvider.notifier)
-                        .refresh(mode: mode);
-                  },
-                ),
-              );
-            }).toList(),
       ),
     );
   }

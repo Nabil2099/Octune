@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import '../../../data/repositories/recent_search_repository.dart';
 import '../../../providers/effects_provider.dart';
 import '../../../providers/settings_provider.dart';
 import '../../../providers/smart_downloads_provider.dart';
+import '../../../providers/tidal_shift_settings_provider.dart';
 import '../../../services/cache/youtube_cache_service.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -27,6 +29,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
     final smartDownloads = ref.watch(smartDownloadsProvider);
     final recentSearches = ref.watch(recentSearchQueriesProvider);
+    final tidalShiftSeconds = ref
+        .watch(tidalShiftSettingsProvider)
+        .maybeWhen(
+          data: (seconds) => seconds,
+          orElse: () => defaultTidalShiftSeconds,
+        );
+    final tidalShiftNotifier = ref.read(tidalShiftSettingsProvider.notifier);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -126,6 +135,56 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   await effects.setPitch(v);
                 },
               ),
+              const Divider(color: AppColors.borderSubtle, height: 24),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tidal Shift transition mixer',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Crossfade and blend transitions when switching songs.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        _TransitionMixerButton(
+                          label: 'Gapless (0s)',
+                          seconds: 0,
+                          isSelected: tidalShiftSeconds == 0,
+                          onTap: () => tidalShiftNotifier.setSeconds(0),
+                        ),
+                        _TransitionMixerButton(
+                          label: 'Liquid Blend (2s)',
+                          seconds: 2,
+                          isSelected: tidalShiftSeconds == 2,
+                          onTap: () => tidalShiftNotifier.setSeconds(2),
+                        ),
+                        _TransitionMixerButton(
+                          label: 'Deep Sonar (5s)',
+                          seconds: 5,
+                          isSelected: tidalShiftSeconds == 5,
+                          onTap: () => tidalShiftNotifier.setSeconds(5),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -209,14 +268,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       subtitle: Text('$error'),
                     ),
                 data:
-                    (stats) => ListTile(
-                      leading: const Icon(Icons.offline_pin_rounded),
-                      title: Text(
-                        '${_formatBytes(stats.bytes)} cached • ${stats.count} tracks',
-                      ),
-                      subtitle: Text(
-                        'Limit: ${_formatBytes(stats.maxBytes)}. Cached tracks play without contacting the backend.',
-                      ),
+                    (stats) => Column(
+                      children: [
+                        const SizedBox(height: 12),
+                        _CacheStorageRing(
+                          bytes: stats.bytes,
+                          maxBytes: stats.maxBytes,
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.offline_pin_rounded),
+                          title: Text(
+                            '${_formatBytes(stats.bytes)} cached • ${stats.count} tracks',
+                          ),
+                          subtitle: Text(
+                            'Limit: ${_formatBytes(stats.maxBytes)}. Cached tracks play without contacting the backend.',
+                          ),
+                        ),
+                      ],
                     ),
               ),
               ListTile(
@@ -483,6 +551,20 @@ class _CacheLimitButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final statsAsync = ref.watch(youtubeCacheStatsProvider);
+    final isSelected = statsAsync.value?.maxBytes == bytes;
+
+    if (isSelected) {
+      return FilledButton(
+        onPressed: () async {
+          final service = await ref.read(youtubeCacheServiceProvider.future);
+          await service.setCacheLimitBytes(bytes);
+          ref.invalidate(youtubeCacheStatsProvider);
+        },
+        child: Text(label),
+      );
+    }
+
     return FilledButton.tonal(
       onPressed: () async {
         final service = await ref.read(youtubeCacheServiceProvider.future);
@@ -519,6 +601,166 @@ class _SliderTile extends StatelessWidget {
           Text('$title: ${value.toStringAsFixed(2)}'),
           Slider(value: value, min: min, max: max, onChanged: onChanged),
         ],
+      ),
+    );
+  }
+}
+
+class _CacheStorageRing extends StatelessWidget {
+  const _CacheStorageRing({required this.bytes, required this.maxBytes});
+
+  final int bytes;
+  final int maxBytes;
+
+  @override
+  Widget build(BuildContext context) {
+    final double percent =
+        maxBytes > 0 ? (bytes / maxBytes).clamp(0.0, 1.0) : 0.0;
+    final colorScheme = Theme.of(context).colorScheme;
+
+    return Center(
+      child: Column(
+        children: [
+          SizedBox(
+            width: 130,
+            height: 130,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _StorageRingPainter(
+                      percent: percent,
+                      activeColor: colorScheme.primary,
+                      trackColor: colorScheme.onSurface.withValues(alpha: 0.12),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${(percent * 100).toStringAsFixed(1)}%',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Limit Used',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+class _StorageRingPainter extends CustomPainter {
+  _StorageRingPainter({
+    required this.percent,
+    required this.activeColor,
+    required this.trackColor,
+  });
+
+  final double percent;
+  final Color activeColor;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeWidth = 12.0;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width - strokeWidth) / 2;
+
+    final trackPaint =
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..color = trackColor;
+
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final activePaint =
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..shader = SweepGradient(
+            colors: [activeColor.withValues(alpha: 0.72), activeColor],
+            stops: const [0.0, 1.0],
+            transform: const GradientRotation(-math.pi / 2),
+          ).createShader(Rect.fromCircle(center: center, radius: radius));
+
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi * 2 * percent,
+      false,
+      activePaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StorageRingPainter oldDelegate) {
+    return oldDelegate.percent != percent ||
+        oldDelegate.activeColor != activeColor ||
+        oldDelegate.trackColor != trackColor;
+  }
+}
+
+class _TransitionMixerButton extends StatelessWidget {
+  const _TransitionMixerButton({
+    required this.label,
+    required this.seconds,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int seconds;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isSelected) {
+      return FilledButton(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xFF00FFCC),
+          foregroundColor: Colors.black,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+        ),
+      );
+    }
+
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.white70,
+        side: const BorderSide(color: AppColors.borderSubtle),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
       ),
     );
   }
