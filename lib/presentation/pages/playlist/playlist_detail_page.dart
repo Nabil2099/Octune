@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../data/local/database/song_entity.dart';
+import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
+import '../../../data/repositories/playlist_playback_state_repository.dart';
 import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/song_provider.dart';
@@ -217,7 +219,11 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   itemCount: visibleSongs.length,
                   itemBuilder: (context, index) {
                     final song = visibleSongs[index];
-                    return _PlaylistSongTile(song: song, songs: allSongs);
+                    return _PlaylistSongTile(
+                      song: song,
+                      songs: allSongs,
+                      surfaceId: 'playlist:$playlistId',
+                    );
                   },
                 )
               else if (isFiltering)
@@ -235,7 +241,11 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                             song: song,
                             currentSongs: allSongs,
                           ),
-                      child: _PlaylistSongTile(song: song, songs: allSongs),
+                      child: _PlaylistSongTile(
+                        song: song,
+                        songs: allSongs,
+                        surfaceId: 'playlist:$playlistId',
+                      ),
                     );
                   },
                 )
@@ -267,6 +277,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                         child: _PlaylistSongTile(
                           song: song,
                           songs: allSongs,
+                          surfaceId: 'playlist:$playlistId',
                           showDragHandle: true,
                         ),
                       ),
@@ -721,11 +732,13 @@ class _PlaylistSongTile extends ConsumerWidget {
   const _PlaylistSongTile({
     required this.song,
     required this.songs,
+    this.surfaceId,
     this.showDragHandle = false,
   });
 
   final SongEntity song;
   final List<SongEntity> songs;
+  final String? surfaceId;
   final bool showDragHandle;
 
   @override
@@ -776,8 +789,13 @@ class _PlaylistSongTile extends ConsumerWidget {
                       size: 20,
                     )
                     : null,
-            onTap: () {
+            onTap: () async {
               final queue = songs.map((e) => e.toSong()).toList();
+              if (surfaceId != null) {
+                await ref
+                    .read(playlistPlaybackStateRepositoryProvider)
+                    .save(surfaceId: surfaceId!, song: songModel);
+              }
               ref.read(nowPlayingProvider.notifier).playSong(songModel, queue);
             },
           ),
@@ -1126,7 +1144,8 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
   }
 
   Widget _buildSongItem(Song song) {
-    final isAdded = _addedIds.contains(song.id);
+    final identity = songIdentity(song);
+    final isAdded = _addedIds.contains(identity);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       leading: _buildLeading(song),
@@ -1151,12 +1170,52 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
   }
 
   Future<void> _addSong(Song song) async {
+    final identity = songIdentity(song);
+    final playlist = await ref.read(
+      playlistByIdProvider(widget.playlistId).future,
+    );
+    final hasDuplicate =
+        playlist?.songs
+            .map((entity) => songIdentity(entity.toSong()))
+            .contains(identity) ??
+        false;
+    var allowDuplicate = false;
+    if (hasDuplicate && mounted) {
+      final action = await showDialog<_DuplicateSongAction>(
+        context: context,
+        builder:
+            (context) => AlertDialog(
+              title: const Text('Song already in playlist'),
+              content: Text(
+                '"${song.title}" looks like it is already in this playlist.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed:
+                      () =>
+                          Navigator.of(context).pop(_DuplicateSongAction.skip),
+                  child: const Text('Skip duplicate'),
+                ),
+                FilledButton(
+                  onPressed:
+                      () => Navigator.of(
+                        context,
+                      ).pop(_DuplicateSongAction.addAnyway),
+                  child: const Text('Add anyway'),
+                ),
+              ],
+            ),
+      );
+      if (action != _DuplicateSongAction.addAnyway) return;
+      allowDuplicate = true;
+    }
+
     await ref
         .read(playlistMutationsProvider.notifier)
-        .addSongModel(widget.playlistId, song);
+        .addSongModel(widget.playlistId, song, allowDuplicate: allowDuplicate);
 
     if (mounted) {
-      setState(() => _addedIds.add(song.id));
+      setState(() => _addedIds.add(identity));
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Added "${song.title}"'),
@@ -1178,3 +1237,5 @@ class _SectionItem {
   const _SectionItem.header(this.headerTitle) : isHeader = true, song = null;
   const _SectionItem.song(this.song) : isHeader = false, headerTitle = null;
 }
+
+enum _DuplicateSongAction { skip, addAnyway }

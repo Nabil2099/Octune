@@ -6,7 +6,11 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/repositories/lyrics_repository.dart';
 import '../../../data/repositories/recent_search_repository.dart';
+import '../../../data/local/media_store/media_store_repo.dart';
+import '../../../data/models/library_permission.dart';
+import '../../../data/repositories/backend_health_repository.dart';
 import '../../../providers/effects_provider.dart';
+import '../../../providers/library_permission_provider.dart';
 import '../../../providers/settings_provider.dart';
 import '../../../providers/smart_downloads_provider.dart';
 import '../../../providers/tidal_shift_settings_provider.dart';
@@ -29,6 +33,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
     final smartDownloads = ref.watch(smartDownloadsProvider);
     final recentSearches = ref.watch(recentSearchQueriesProvider);
+    final backendHealth = ref.watch(backendHealthProvider);
+    final libraryPermission = ref.watch(libraryPermissionProvider);
     final tidalShiftSeconds = ref
         .watch(tidalShiftSettingsProvider)
         .maybeWhen(
@@ -42,6 +48,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 120),
         children: [
+          _SettingsSection(
+            title: 'Release Readiness',
+            children: [
+              const ListTile(
+                leading: Icon(Icons.rocket_launch_rounded),
+                title: Text('Octune v1.0.0+1'),
+                subtitle: Text(
+                  'V2 polish is focused on reliability, playlists, and Discovery controls.',
+                ),
+              ),
+              backendHealth.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Checking backend...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.cloud_off_rounded),
+                      title: const Text('Backend unavailable'),
+                      subtitle: Text('$error'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/backend-health'),
+                    ),
+                data:
+                    (health) => ListTile(
+                      leading: Icon(
+                        health.status == 'ok'
+                            ? Icons.verified_rounded
+                            : Icons.warning_amber_rounded,
+                      ),
+                      title: Text('Backend ${health.status}'),
+                      subtitle: Text(
+                        'API ${health.upstream.status} • Stream ${health.streaming.status} • Discovery ${health.discovery.status}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/backend-health'),
+                    ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bug_report_rounded),
+                title: const Text('Crash reporting'),
+                subtitle: Text(
+                  const String.fromEnvironment('OCTUNE_CRASH_DSN').isEmpty
+                      ? 'Local debug logging only. Add OCTUNE_CRASH_DSN for release reporting.'
+                      : 'Remote crash reporting configured for release builds.',
+                ),
+              ),
+              const ListTile(
+                leading: Icon(Icons.new_releases_rounded),
+                title: Text('Latest update notes'),
+                subtitle: Text(
+                  'Playback identity, playlist undo/reorder, queue stability, and Discovery filters are in progress for V2.',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           _SettingsSection(
             title: 'Now Playing',
             children: [
@@ -383,17 +447,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
           const SizedBox(height: 10),
-          const _SettingsSection(
+          _SettingsSection(
             title: 'Library',
             children: [
-              ListTile(
-                leading: Icon(Icons.folder_open_rounded),
-                title: Text('File Permission'),
-                subtitle: Text(
-                  'Octune asks for audio files permission on startup and syncs local songs when access is granted.',
-                ),
+              libraryPermission.when(
+                loading:
+                    () => const ListTile(
+                      leading: CircularProgressIndicator(),
+                      title: Text('Checking library permission...'),
+                    ),
+                error:
+                    (error, _) => ListTile(
+                      leading: const Icon(Icons.error_outline_rounded),
+                      title: const Text('Library permission unavailable'),
+                      subtitle: Text('$error'),
+                    ),
+                data:
+                    (permission) => ListTile(
+                      leading: Icon(
+                        permission.status == LibraryPermissionStatus.granted
+                            ? Icons.folder_open_rounded
+                            : Icons.folder_off_rounded,
+                      ),
+                      title: const Text('Audio files permission'),
+                      subtitle: Text(
+                        permission.status == LibraryPermissionStatus.granted
+                            ? 'Octune can scan local songs on this device.'
+                            : 'Allow audio access to sync local songs.',
+                      ),
+                      trailing:
+                          permission.status == LibraryPermissionStatus.granted
+                              ? null
+                              : TextButton(
+                                onPressed: () async {
+                                  final repo = ref.read(mediaStoreRepoProvider);
+                                  final granted =
+                                      await repo.requestPermission();
+                                  if (!granted) {
+                                    await repo.openSystemSettings();
+                                  }
+                                  ref.invalidate(libraryPermissionProvider);
+                                },
+                                child: const Text('Allow'),
+                              ),
+                    ),
               ),
-              ListTile(
+              const ListTile(
                 leading: Icon(Icons.auto_awesome_rounded),
                 title: Text('Mixtape'),
                 subtitle: Text(

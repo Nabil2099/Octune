@@ -65,6 +65,10 @@ class DiscoveryRepository {
                           (itemMap['badges'] as List<dynamic>? ?? const [])
                               .whereType<String>()
                               .toList(),
+                      explanation:
+                          (itemMap['explanation'] as Map<String, dynamic>?)
+                              ?.cast<String, Object?>() ??
+                          const {},
                     );
                   }).toList(),
             );

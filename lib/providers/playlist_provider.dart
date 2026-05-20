@@ -63,10 +63,14 @@ class PlaylistMutations extends _$PlaylistMutations {
   }
 
   /// Adds any song (local or YouTube) to a playlist.
-  Future<void> addSongModel(int playlistId, Song song) async {
+  Future<void> addSongModel(
+    int playlistId,
+    Song song, {
+    bool allowDuplicate = false,
+  }) async {
     await _runMutation(() async {
       final repo = ref.read(playlistRepositoryProvider);
-      await repo.addSongModel(playlistId, song);
+      await repo.addSongModel(playlistId, song, allowDuplicate: allowDuplicate);
     });
   }
 

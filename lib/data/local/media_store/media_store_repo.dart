@@ -1,5 +1,8 @@
 import 'package:on_audio_query/on_audio_query.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+import '../../models/library_permission.dart';
 
 part 'media_store_repo.g.dart';
 
@@ -8,6 +11,20 @@ class MediaStoreRepo {
 
   Future<bool> requestPermission() async {
     return await _audioQuery.permissionsRequest();
+  }
+
+  Future<LibraryPermissionState> permissionState() async {
+    final granted = await _audioQuery.permissionsStatus();
+    return LibraryPermissionState(
+      status:
+          granted
+              ? LibraryPermissionStatus.granted
+              : LibraryPermissionStatus.denied,
+    );
+  }
+
+  Future<bool> openSystemSettings() {
+    return openAppSettings();
   }
 
   Future<List<SongModel>> getLocalSongs() async {

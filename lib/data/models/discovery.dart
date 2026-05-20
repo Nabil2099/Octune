@@ -81,6 +81,7 @@ class DiscoveryItem {
     required this.reason,
     this.sourceSeedId,
     this.badges = const [],
+    this.explanation = const {},
   });
 
   final Song song;
@@ -88,4 +89,5 @@ class DiscoveryItem {
   final String reason;
   final String? sourceSeedId;
   final List<String> badges;
+  final Map<String, Object?> explanation;
 }

@@ -11,10 +11,10 @@ from services.recommendation_service import (
 )
 
 
-def song(song_id: str, artist: str) -> RecommendationSong:
+def song(song_id: str, artist: str, title: str | None = None) -> RecommendationSong:
     return RecommendationSong(
         id=song_id,
-        title=f"Song {song_id}",
+        title=title or f"Song {song_id}",
         artist=artist,
         album="YouTube",
         source="youtube",
@@ -90,6 +90,30 @@ class DiscoveryServiceTests(unittest.TestCase):
         )
 
         self.assertNotEqual(left, right)
+
+    def test_vocal_bias_prefers_vocal_tracks(self):
+        filters = _discovery_filters(DiscoveryFilters(vocal_bias=1.0))
+
+        vocal = _filter_score(song("a", "One", title="Song a vocal mix"), depth=1, filters=filters)
+        instrumental = _filter_score(
+            song("b", "Two", title="Song b instrumental"),
+            depth=1,
+            filters=filters,
+        )
+
+        self.assertGreater(vocal, instrumental)
+
+    def test_discovery_items_can_carry_score_explanations(self):
+        item = DiscoveryItem(
+            song=song("a", "One"),
+            score=0.8,
+            reason="x",
+            badges=[],
+            explanation={"semantic": 0.7, "note": "fresh"},
+        )
+
+        self.assertEqual(item.explanation["semantic"], 0.7)
+        self.assertEqual(item.explanation["note"], "fresh")
 
 
 if __name__ == "__main__":

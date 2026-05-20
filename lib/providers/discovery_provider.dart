@@ -10,6 +10,7 @@ import '../data/repositories/mixtape_feedback_repository.dart';
 import '../data/repositories/playlist_repository.dart';
 import '../data/repositories/song_repository.dart';
 import '../features/audio/application/octune_queue_controller.dart';
+import 'discovery_controls_provider.dart';
 import 'history_provider.dart';
 
 part 'discovery_provider.g.dart';
@@ -60,7 +61,9 @@ class DiscoveryDashboard extends _$DiscoveryDashboard {
         recentlyPlayed: recentlyPlayed,
       );
       if (!ref.mounted) return;
-      final filters = _filtersForMode(selectedMode);
+      final controls = await ref.read(discoveryControlsProvider.future);
+      if (!ref.mounted) return;
+      final filters = _filtersForMode(selectedMode, controls);
       final cacheKey = _cacheKey(
         selectedMode,
         seeds,
@@ -133,21 +136,43 @@ Future<DiscoveryResponse> trackRadio(Ref ref, Song song) async {
     feedback: feedback,
     context: context,
     excludeIds: [song.youtubeId ?? song.id],
-    filters: _filtersForMode(DiscoveryMode.trackRadio),
+    filters: _filtersForMode(
+      DiscoveryMode.trackRadio,
+      ref.read(discoveryControlsProvider).value ??
+          const DiscoveryControlsState(),
+    ),
     limit: 12,
   );
 }
 
-Map<String, Object?> _filtersForMode(DiscoveryMode mode) {
-  return switch (mode) {
-    DiscoveryMode.freshFinds => const {'novelty': 0.8, 'max_artist_repeats': 1},
-    DiscoveryMode.deepCuts => const {'novelty': 0.9, 'max_artist_repeats': 1},
-    DiscoveryMode.sameVibe => const {'novelty': 0.25, 'max_artist_repeats': 2},
-    DiscoveryMode.trackRadio => const {
-      'novelty': 0.45,
-      'max_artist_repeats': 2,
-    },
-    DiscoveryMode.mixtape => const {'novelty': 0.55, 'max_artist_repeats': 2},
+Map<String, Object?> _filtersForMode(
+  DiscoveryMode mode,
+  DiscoveryControlsState controls,
+) {
+  final modeDefaults = switch (mode) {
+    DiscoveryMode.freshFinds => (novelty: 0.8, artistRepeats: 1),
+    DiscoveryMode.deepCuts => (novelty: 0.9, artistRepeats: 1),
+    DiscoveryMode.sameVibe => (novelty: 0.25, artistRepeats: 2),
+    DiscoveryMode.trackRadio => (novelty: 0.45, artistRepeats: 2),
+    DiscoveryMode.mixtape => (novelty: 0.55, artistRepeats: 2),
+  };
+  final novelty = ((modeDefaults.novelty + controls.novelty) / 2).clamp(
+    0.0,
+    1.0,
+  );
+  final energy =
+      controls.energy > 0.62
+          ? 'high'
+          : controls.energy < 0.38
+          ? 'low'
+          : null;
+  return {
+    'novelty': novelty,
+    'max_artist_repeats': modeDefaults.artistRepeats,
+    if (energy != null) 'energy': energy,
+    if (controls.vocalBias != 0) 'vocal_bias': controls.vocalBias,
+    if (controls.avoidArtists.isNotEmpty)
+      'avoid_artists': controls.avoidArtists,
   };
 }
 

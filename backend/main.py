@@ -22,6 +22,8 @@ from models.schemas import (
     DiscoveryRequest,
     DiscoveryResponse,
     ErrorResponse,
+    HealthComponent,
+    HealthResponse,
     LyricsResponse,
     MixtapeRequest,
     PlaylistDetail,
@@ -36,10 +38,12 @@ from models.schemas import (
 )
 from services.lyrics_service import get_lyrics
 from services.music_service import get_playlist, get_track, search_songs
+from services.recommendation_service import MODEL_NAME
 from services.recommendation_service import create_discovery, create_mixtape, recommend_music
 from services.stream_service import YouTubeAuthRequiredError, stream_service
 from config import (
     DISCOVERY_TIMEOUT_SECONDS,
+    get_ytdl_options,
     MIXTAPE_TIMEOUT_SECONDS,
     LYRICS_TIMEOUT_SECONDS,
     PLAYLIST_TIMEOUT_SECONDS,
@@ -104,6 +108,59 @@ async def _run_blocking(
 @app.get("/", tags=["health"])
 async def health():
     return {"status": "ok", "service": "octune-api"}
+
+
+@app.get("/health", response_model=HealthResponse, tags=["health"])
+async def health_detail():
+    started = time.perf_counter()
+    upstream = await _check_upstream()
+    streaming = _check_streaming()
+    discovery = _check_discovery()
+    status = "ok"
+    if any(component.status == "error" for component in (upstream, streaming, discovery)):
+        status = "degraded"
+    return HealthResponse(
+        status=status,
+        version=app.version,
+        upstream=upstream,
+        streaming=streaming,
+        discovery=discovery,
+        latency_ms=int((time.perf_counter() - started) * 1000),
+    )
+
+
+async def _check_upstream() -> HealthComponent:
+    started = time.perf_counter()
+    try:
+        await _run_blocking(
+            search_songs,
+            "octune",
+            1,
+            timeout=min(SEARCH_TIMEOUT_SECONDS, 5),
+        )
+        return HealthComponent(
+            status="ok",
+            detail="YouTube Music search reachable",
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+    except Exception as exc:
+        return HealthComponent(
+            status="error",
+            detail=str(exc)[:180],
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+
+def _check_streaming() -> HealthComponent:
+    try:
+        get_ytdl_options()
+        return HealthComponent(status="ok", detail="yt-dlp configured")
+    except Exception as exc:
+        return HealthComponent(status="error", detail=str(exc)[:180])
+
+
+def _check_discovery() -> HealthComponent:
+    return HealthComponent(status="ok", detail=MODEL_NAME)
 
 
 # ── Thumbnails ────────────────────────────────────────────────────────

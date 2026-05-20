@@ -6,15 +6,19 @@ import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/discovery.dart';
 import '../../../data/models/playlist.dart';
+import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/mixtape_feedback_repository.dart';
+import '../../../data/repositories/playlist_playback_state_repository.dart';
 import '../../../data/repositories/playlist_repository.dart';
 import '../../../providers/audio_provider.dart';
+import '../../../providers/discovery_controls_provider.dart';
 import '../../../providers/discovery_provider.dart';
 import '../../../providers/history_provider.dart';
 import '../../../providers/now_playing_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/song_provider.dart';
+import '../../../providers/smart_playlist_provider.dart';
 import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/playlist_card.dart';
 import '../../widgets/song_artwork.dart';
@@ -138,6 +142,8 @@ class _MixtapeTab extends ConsumerWidget {
     }
 
     final selectedMode = ref.watch(discoveryModeSelectionProvider);
+    final controlsAsync = ref.watch(discoveryControlsProvider);
+    final controls = controlsAsync.value ?? const DiscoveryControlsState();
     final discoveryAsync = ref.watch(discoveryDashboardProvider);
     final feedback = ref.watch(mixtapeFeedbackProvider).value ?? const [];
     final likedById = {for (final item in feedback) item.youtubeId: item.liked};
@@ -160,6 +166,30 @@ class _MixtapeTab extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 120),
           children: [
             _CurrentVibeHeader(seeds: youtubeSeeds),
+            const SizedBox(height: 12),
+            _DiscoveryControlsPanel(
+              controls: controls,
+              suggestedArtists:
+                  response.allSongs.map((song) => song.artist).toSet().toList(),
+              onNoveltyChanged:
+                  (value) => ref
+                      .read(discoveryControlsProvider.notifier)
+                      .setNovelty(value),
+              onEnergyChanged:
+                  (value) => ref
+                      .read(discoveryControlsProvider.notifier)
+                      .setEnergy(value),
+              onVocalBiasChanged:
+                  (value) => ref
+                      .read(discoveryControlsProvider.notifier)
+                      .setVocalBias(value),
+              onAvoidArtist:
+                  (artist) => ref
+                      .read(discoveryControlsProvider.notifier)
+                      .toggleAvoidArtist(artist),
+              onApply:
+                  () => ref.read(discoveryDashboardProvider.notifier).refresh(),
+            ),
             const SizedBox(height: 12),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -346,6 +376,140 @@ class _DiscoverySectionView extends StatelessWidget {
   }
 }
 
+class _DiscoveryControlsPanel extends StatelessWidget {
+  const _DiscoveryControlsPanel({
+    required this.controls,
+    required this.suggestedArtists,
+    required this.onNoveltyChanged,
+    required this.onEnergyChanged,
+    required this.onVocalBiasChanged,
+    required this.onAvoidArtist,
+    required this.onApply,
+  });
+
+  final DiscoveryControlsState controls;
+  final List<String> suggestedArtists;
+  final ValueChanged<double> onNoveltyChanged;
+  final ValueChanged<double> onEnergyChanged;
+  final ValueChanged<double> onVocalBiasChanged;
+  final ValueChanged<String> onAvoidArtist;
+  final VoidCallback onApply;
+
+  @override
+  Widget build(BuildContext context) {
+    final artists =
+        suggestedArtists
+            .where((artist) => artist.trim().isNotEmpty)
+            .take(8)
+            .toList();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(
+          context,
+        ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Theme.of(
+            context,
+          ).colorScheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: Column(
+        children: [
+          _TasteSlider(
+            label: 'Fresh',
+            trailingLabel: 'Familiar',
+            value: 1 - controls.novelty,
+            onChanged: (value) => onNoveltyChanged(1 - value),
+          ),
+          _TasteSlider(
+            label: 'Chill',
+            trailingLabel: 'Energy',
+            value: controls.energy,
+            onChanged: onEnergyChanged,
+          ),
+          _TasteSlider(
+            label: 'Less vocals',
+            trailingLabel: 'More vocals',
+            value: (controls.vocalBias + 1) / 2,
+            onChanged: (value) => onVocalBiasChanged((value * 2) - 1),
+          ),
+          if (artists.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children:
+                    artists.map((artist) {
+                      final selected = controls.avoidArtists.any(
+                        (blocked) =>
+                            blocked.toLowerCase() == artist.toLowerCase(),
+                      );
+                      return FilterChip(
+                        label: Text(artist),
+                        selected: selected,
+                        avatar:
+                            selected
+                                ? const Icon(Icons.block_rounded, size: 16)
+                                : null,
+                        onSelected: (_) => onAvoidArtist(artist),
+                      );
+                    }).toList(),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: onApply,
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: const Text('Apply'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TasteSlider extends StatelessWidget {
+  const _TasteSlider({
+    required this.label,
+    required this.trailingLabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String trailingLabel;
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(width: 88, child: Text(label)),
+        Expanded(
+          child: Slider(
+            value: value.clamp(0.0, 1.0),
+            divisions: 4,
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(
+          width: 92,
+          child: Text(trailingLabel, textAlign: TextAlign.end),
+        ),
+      ],
+    );
+  }
+}
+
 class _DiscoveryTile extends ConsumerWidget {
   const _DiscoveryTile({
     required this.item,
@@ -406,22 +570,38 @@ class _DiscoveryTile extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
-              onPressed:
-                  () => ref
-                      .read(mixtapeFeedbackRepositoryProvider)
-                      .toggleLike(song),
+              onPressed: () async {
+                await ref
+                    .read(mixtapeFeedbackRepositoryProvider)
+                    .markLiked(song);
+                if (!song.isFavorite) {
+                  await ref
+                      .read(songSyncProvider.notifier)
+                      .toggleFavorite(song);
+                }
+              },
               icon: Icon(
-                isLiked
-                    ? Icons.favorite_rounded
-                    : Icons.favorite_border_rounded,
+                isLiked ? Icons.thumb_up_rounded : Icons.thumb_up_alt_outlined,
               ),
               color: isLiked ? Theme.of(context).colorScheme.primary : null,
-              tooltip: isLiked ? 'Liked for Discovery' : 'Like for Discovery',
+              tooltip: isLiked ? 'Liked for Discovery' : 'Like',
+            ),
+            IconButton(
+              onPressed: () async {
+                await ref
+                    .read(mixtapeFeedbackRepositoryProvider)
+                    .markNotInterested(song);
+                ref.read(discoveryDashboardProvider.notifier).refresh();
+              },
+              icon: const Icon(Icons.thumb_down_alt_outlined),
+              tooltip: 'Not interested',
             ),
             PopupMenuButton<_DiscoveryAction>(
               tooltip: 'Discovery actions',
               onSelected: (action) async {
                 switch (action) {
+                  case _DiscoveryAction.why:
+                    _showDiscoveryReason(context, item);
                   case _DiscoveryAction.playNext:
                     final manager = await ref.read(
                       audioQueueManagerProvider.future,
@@ -436,10 +616,15 @@ class _DiscoveryTile extends ConsumerWidget {
                     await ref
                         .read(mixtapeFeedbackRepositoryProvider)
                         .markNotInterested(song);
+                    ref.read(discoveryDashboardProvider.notifier).refresh();
                 }
               },
               itemBuilder:
                   (context) => const [
+                    PopupMenuItem(
+                      value: _DiscoveryAction.why,
+                      child: Text('Why this song?'),
+                    ),
                     PopupMenuItem(
                       value: _DiscoveryAction.playNext,
                       child: Text('Play next'),
@@ -461,7 +646,59 @@ class _DiscoveryTile extends ConsumerWidget {
   }
 }
 
-enum _DiscoveryAction { playNext, addToQueue, notInterested }
+void _showDiscoveryReason(BuildContext context, DiscoveryItem item) {
+  final song = item.song;
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) {
+      final explanation = item.explanation.entries.toList();
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                song.title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(song.artist, style: Theme.of(context).textTheme.bodyMedium),
+              const SizedBox(height: 14),
+              Text(item.reason),
+              if (item.badges.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children:
+                      item.badges
+                          .map((badge) => Chip(label: Text(badge)))
+                          .toList(),
+                ),
+              ],
+              if (explanation.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ...explanation.map(
+                  (entry) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('${entry.key}: ${entry.value}'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+enum _DiscoveryAction { why, playNext, addToQueue, notInterested }
 
 enum _FavoriteSongAction {
   unlike,
@@ -472,11 +709,20 @@ enum _FavoriteSongAction {
   redownload,
 }
 
-class _FavoritesTab extends ConsumerWidget {
+class _FavoritesTab extends ConsumerStatefulWidget {
   const _FavoritesTab();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FavoritesTab> createState() => _FavoritesTabState();
+}
+
+class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
+  SongSortMode _sortMode = SongSortMode.title;
+  bool _bulkMode = false;
+  final _selected = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
     final favoriteSongsAsync = ref.watch(favoriteSongsProvider);
     return favoriteSongsAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -486,46 +732,144 @@ class _FavoritesTab extends ConsumerWidget {
         if (favorites.isEmpty) {
           return const _CenteredMessage(message: 'No favorite songs yet.');
         }
+        final sortedFavorites = sortSongs(favorites, _sortMode);
+        final continueState =
+            ref.watch(playlistPlaybackStateProvider('favorites')).value;
         final downloadableSongs =
-            favorites.where((song) => song.isYoutube).toList();
+            sortedFavorites.where((song) => song.isYoutube).toList();
         final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
         return ListView.builder(
           padding: const EdgeInsets.only(bottom: 120),
-          itemCount: favorites.length + 1,
+          itemCount: sortedFavorites.length + 1,
           itemBuilder: (context, index) {
             if (index == 0) {
               return Padding(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                child: FilledButton.icon(
-                  onPressed:
-                      canDownload
-                          ? () => _downloadFavorites(
-                            context,
-                            ref,
-                            downloadableSongs,
-                          )
-                          : null,
-                  icon: const Icon(Icons.download_rounded),
-                  label: Text(
-                    kIsWeb
-                        ? 'Downloads unavailable on web'
-                        : 'Download liked songs',
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _FavoritesToolbar(
+                      sortMode: _sortMode,
+                      bulkMode: _bulkMode,
+                      selectedCount: _selected.length,
+                      continueState: continueState,
+                      onSortChanged: (mode) => setState(() => _sortMode = mode),
+                      onToggleBulk:
+                          () => setState(() {
+                            _bulkMode = !_bulkMode;
+                            if (!_bulkMode) _selected.clear();
+                          }),
+                      onDownload:
+                          canDownload
+                              ? () => _downloadFavorites(
+                                context,
+                                ref,
+                                _bulkMode && _selected.isNotEmpty
+                                    ? sortedFavorites
+                                        .where(
+                                          (song) => _selected.contains(
+                                            songIdentity(song),
+                                          ),
+                                        )
+                                        .where((song) => song.isYoutube)
+                                        .toList()
+                                    : downloadableSongs,
+                              )
+                              : null,
+                      onContinue:
+                          continueState == null
+                              ? null
+                              : () => _continueFromFavorites(
+                                continueState,
+                                sortedFavorites,
+                              ),
+                    ),
+                    if (_bulkMode && _selected.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          spacing: 8,
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: () => _playSelected(sortedFavorites),
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: const Text('Play selected'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => setState(_selected.clear),
+                              icon: const Icon(Icons.close_rounded),
+                              label: const Text('Clear'),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
               );
             }
-            final song = favorites[index - 1];
+            final song = sortedFavorites[index - 1];
+            final key = songIdentity(song);
             return SongTile(
               song: song,
-              onTap: () {
-                ref.read(nowPlayingProvider.notifier).playSong(song, favorites);
-              },
-              onLongPress: () => _showFavoriteActions(context, ref, song),
+              onTap:
+                  _bulkMode
+                      ? () => _toggleFavoriteSelection(key)
+                      : () async {
+                        await ref
+                            .read(playlistPlaybackStateRepositoryProvider)
+                            .save(surfaceId: 'favorites', song: song);
+                        ref
+                            .read(nowPlayingProvider.notifier)
+                            .playSong(song, sortedFavorites);
+                      },
+              onLongPress:
+                  () => setState(() {
+                    _bulkMode = true;
+                    _selected.add(key);
+                  }),
+              trailing:
+                  _bulkMode
+                      ? Checkbox(
+                        value: _selected.contains(key),
+                        onChanged: (_) => _toggleFavoriteSelection(key),
+                      )
+                      : IconButton(
+                        tooltip: 'Favorite actions',
+                        icon: const Icon(Icons.more_vert_rounded),
+                        onPressed:
+                            () => _showFavoriteActions(context, ref, song),
+                      ),
             );
           },
         );
       },
     );
+  }
+
+  void _toggleFavoriteSelection(String key) {
+    setState(() {
+      if (!_selected.add(key)) _selected.remove(key);
+    });
+  }
+
+  void _playSelected(List<Song> favorites) {
+    final songs =
+        favorites
+            .where((song) => _selected.contains(songIdentity(song)))
+            .toList();
+    if (songs.isEmpty) return;
+    ref.read(nowPlayingProvider.notifier).playSong(songs.first, songs);
+  }
+
+  void _continueFromFavorites(
+    PlaylistPlaybackState playbackState,
+    List<Song> favorites,
+  ) {
+    final index = favorites.indexWhere(
+      (song) => songIdentity(song) == playbackState.songIdentity,
+    );
+    if (index == -1) return;
+    ref.read(nowPlayingProvider.notifier).playSong(favorites[index], favorites);
   }
 
   Future<void> _downloadFavorites(
@@ -757,6 +1101,118 @@ class _FavoritesTab extends ConsumerWidget {
   }
 }
 
+class _FavoritesToolbar extends StatelessWidget {
+  const _FavoritesToolbar({
+    required this.sortMode,
+    required this.bulkMode,
+    required this.selectedCount,
+    required this.continueState,
+    required this.onSortChanged,
+    required this.onToggleBulk,
+    required this.onDownload,
+    required this.onContinue,
+  });
+
+  final SongSortMode sortMode;
+  final bool bulkMode;
+  final int selectedCount;
+  final PlaylistPlaybackState? continueState;
+  final ValueChanged<SongSortMode> onSortChanged;
+  final VoidCallback onToggleBulk;
+  final VoidCallback? onDownload;
+  final VoidCallback? onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Favorites',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              PopupMenuButton<SongSortMode>(
+                tooltip: 'Sort favorites',
+                onSelected: onSortChanged,
+                itemBuilder:
+                    (context) =>
+                        SongSortMode.values
+                            .map(
+                              (mode) => PopupMenuItem(
+                                value: mode,
+                                child: Text(mode.label),
+                              ),
+                            )
+                            .toList(),
+                child: Chip(
+                  avatar: const Icon(Icons.sort_rounded, size: 18),
+                  label: Text(sortMode.label),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (continueState != null) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.history_rounded),
+              title: Text(continueState!.title),
+              subtitle: Text(continueState!.artist),
+              trailing: FilledButton(
+                onPressed: onContinue,
+                child: const Text('Continue'),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: onToggleBulk,
+                icon: Icon(
+                  bulkMode
+                      ? Icons.checklist_rtl_rounded
+                      : Icons.library_add_check_rounded,
+                ),
+                label: Text(
+                  bulkMode && selectedCount > 0
+                      ? '$selectedCount selected'
+                      : bulkMode
+                      ? 'Done'
+                      : 'Select',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: onDownload,
+                icon: const Icon(Icons.download_rounded),
+                label: const Text('Download'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FavoriteActionTile extends StatelessWidget {
   const _FavoriteActionTile({
     required this.icon,
@@ -784,27 +1240,57 @@ class _PlaylistsTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final playlistsAsync = ref.watch(playlistsProvider);
-    return playlistsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error:
-          (error, _) => Center(child: Text('Failed to load playlists: $error')),
-      data: (playlists) {
-        if (playlists.isEmpty) {
-          return const _CenteredMessage(message: 'Create your first playlist.');
-        }
-
-        return ListView(
-          padding: const EdgeInsets.only(bottom: 120),
-          children:
-              playlists.map((playlist) {
-                return PlaylistCard(
-                  title: playlist.name,
-                  count: playlist.songIds.length,
-                  onTap: () => context.push('/playlist/${playlist.id}'),
-                );
-              }).toList(),
-        );
-      },
+    final smartPlaylistsAsync = ref.watch(smartPlaylistsProvider);
+    if (playlistsAsync.isLoading || smartPlaylistsAsync.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final playlistError = playlistsAsync.error;
+    if (playlistError != null) {
+      return Center(child: Text('Failed to load playlists: $playlistError'));
+    }
+    final smartError = smartPlaylistsAsync.error;
+    if (smartError != null) {
+      return Center(child: Text('Failed to load smart playlists: $smartError'));
+    }
+    final playlists = playlistsAsync.value ?? const <Playlist>[];
+    final smartPlaylists = smartPlaylistsAsync.value ?? const <SmartPlaylist>[];
+    if (playlists.isEmpty && smartPlaylists.isEmpty) {
+      return const _CenteredMessage(message: 'Create your first playlist.');
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 120),
+      children: [
+        if (smartPlaylists.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Text(
+              'Smart Playlists',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+        ...smartPlaylists.map((playlist) {
+          return PlaylistCard(
+            title: playlist.title,
+            count: playlist.songs.length,
+            onTap: () => context.push('/smart-playlist/${playlist.id}'),
+          );
+        }),
+        if (playlists.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+            child: Text(
+              'Your Playlists',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+        ...playlists.map((playlist) {
+          return PlaylistCard(
+            title: playlist.name,
+            count: playlist.songIds.length,
+            onTap: () => context.push('/playlist/${playlist.id}'),
+          );
+        }),
+      ],
     );
   }
 }

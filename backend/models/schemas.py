@@ -145,6 +145,7 @@ class DiscoveryFilters(BaseModel):
     mood: str | None = None
     energy: str | None = None
     novelty: float | None = None
+    vocal_bias: float | None = None
     avoid_artists: list[str] = Field(default_factory=list)
     max_artist_repeats: int | None = None
 
@@ -176,6 +177,7 @@ class DiscoveryItem(BaseModel):
     reason: str
     source_seed_id: str | None = None
     badges: list[str] = []
+    explanation: dict[str, float | str] = Field(default_factory=dict)
 
 
 class DiscoverySection(BaseModel):
@@ -195,3 +197,18 @@ class DiscoveryResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class HealthComponent(BaseModel):
+    status: str
+    detail: str | None = None
+    latency_ms: int | None = None
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    upstream: HealthComponent
+    streaming: HealthComponent
+    discovery: HealthComponent
+    latency_ms: int

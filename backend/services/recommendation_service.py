@@ -53,6 +53,7 @@ class _DiscoveryFilterConfig:
     mood: str | None = None
     energy: str | None = None
     novelty: float = 0.5
+    vocal_bias: float = 0.0
     avoid_artists: frozenset[str] = frozenset()
     max_artist_repeats: int | None = None
 
@@ -375,6 +376,14 @@ def _score_discovery_candidates(
                 ),
                 source_seed_id=candidate.source_seed_id,
                 badges=badges,
+                explanation={
+                    "semantic": round(float(semantic_score), 4),
+                    "feedback": round(float(feedback_score), 4),
+                    "context": round(float(context_score), 4),
+                    "novelty": round(float(novelty_score), 4),
+                    "filter": round(float(filter_score), 4),
+                    "depth": float(candidate.depth),
+                },
             )
         )
 
@@ -392,6 +401,8 @@ def _discovery_filters(filters: DiscoveryFilters | None) -> _DiscoveryFilterConf
 
     novelty = filters.novelty if filters.novelty is not None else 0.5
     novelty = max(0.0, min(float(novelty), 1.0))
+    vocal_bias = filters.vocal_bias if filters.vocal_bias is not None else 0.0
+    vocal_bias = max(-1.0, min(float(vocal_bias), 1.0))
     max_artist_repeats = filters.max_artist_repeats
     if max_artist_repeats is not None:
         max_artist_repeats = max(1, min(int(max_artist_repeats), 5))
@@ -400,6 +411,7 @@ def _discovery_filters(filters: DiscoveryFilters | None) -> _DiscoveryFilterConf
         mood=_norm(filters.mood),
         energy=_norm(filters.energy),
         novelty=novelty,
+        vocal_bias=vocal_bias,
         avoid_artists=frozenset(
             _norm(artist) for artist in filters.avoid_artists if _norm(artist)
         ),
@@ -425,6 +437,19 @@ def _filter_score(
         score += 0.04
     if filters.energy == "low" and 0 < song.duration_ms <= 240_000:
         score += 0.03
+    if filters.vocal_bias != 0:
+        text = _song_text(song).lower()
+        vocal_markers = {"vocal", "voice", "singer", "lyrics", "feat", "ft."}
+        instrumental_markers = {"instrumental", "karaoke", "lofi", "ambient"}
+        has_vocal_hint = any(marker in text for marker in vocal_markers)
+        has_instrumental_hint = any(marker in text for marker in instrumental_markers)
+        if filters.vocal_bias > 0:
+            score += 0.06 * filters.vocal_bias if has_vocal_hint else 0.0
+            score -= 0.04 * filters.vocal_bias if has_instrumental_hint else 0.0
+        else:
+            strength = abs(filters.vocal_bias)
+            score += 0.06 * strength if has_instrumental_hint else 0.0
+            score -= 0.03 * strength if has_vocal_hint else 0.0
     return score
 
 
@@ -878,7 +903,7 @@ def _discovery_filters_cache_key(filters: DiscoveryFilters | None) -> str:
     avoid = ",".join(sorted(normalized.avoid_artists))
     return (
         f"mood={normalized.mood or ''}|energy={normalized.energy or ''}|"
-        f"novelty={normalized.novelty:.2f}|avoid={avoid}|"
+        f"novelty={normalized.novelty:.2f}|vocal_bias={normalized.vocal_bias:.2f}|avoid={avoid}|"
         f"max_artist_repeats={normalized.max_artist_repeats or ''}"
     )
 

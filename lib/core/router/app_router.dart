@@ -2,15 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/now_playing_provider.dart';
+import '../diagnostics/crash_reporter.dart';
 
 import '../../presentation/pages/home/home_page.dart';
 import '../../presentation/pages/library/library_page.dart';
 import '../../presentation/pages/search/search_page.dart';
 import '../../presentation/pages/settings/settings_page.dart';
+import '../../presentation/pages/settings/backend_health_page.dart';
 import '../../presentation/pages/stats/listening_stats_page.dart';
 import '../../presentation/pages/playlist/playlist_detail_page.dart';
 import '../../presentation/pages/library/album_detail_page.dart';
 import '../../presentation/pages/library/artist_detail_page.dart';
+import '../../presentation/pages/library/smart_playlist_detail_page.dart';
+import '../../data/models/smart_playlist.dart';
 import '../../presentation/pages/splash/splash_page.dart';
 import '../../presentation/player/mini_player.dart';
 import '../../presentation/player/queue_preview_page.dart';
@@ -47,7 +51,18 @@ final router = GoRouter(
       path: '/artist/:id',
       builder: (_, s) => ArtistDetailPage(id: s.pathParameters['id']!),
     ),
+    GoRoute(
+      path: '/smart-playlist/:type',
+      builder:
+          (_, s) => SmartPlaylistDetailPage(
+            type: SmartPlaylistType.fromId(s.pathParameters['type']!),
+          ),
+    ),
     GoRoute(path: '/queue', builder: (_, _) => const QueuePreviewPage()),
+    GoRoute(
+      path: '/backend-health',
+      builder: (_, _) => const BackendHealthPage(),
+    ),
   ],
 );
 
@@ -59,6 +74,13 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen(nowPlayingProvider.select((s) => s.playbackError), (prev, next) {
       if (next != null) {
+        ref
+            .read(crashReporterProvider)
+            .recordError(
+              Exception(next),
+              StackTrace.current,
+              reason: 'playback_error',
+            );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(next),

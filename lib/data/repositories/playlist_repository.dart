@@ -104,7 +104,11 @@ class PlaylistRepository {
     });
   }
 
-  Future<void> addSongModel(int playlistId, Song song) async {
+  Future<void> addSongModel(
+    int playlistId,
+    Song song, {
+    bool allowDuplicate = false,
+  }) async {
     final db = await AppDatabase.getInstance();
     await db.transaction((txn) async {
       final playlistRecord = AppDatabase.playlistsStore.record(playlistId);
@@ -114,7 +118,7 @@ class PlaylistRepository {
       final songEntity = await _findOrCreateEntity(txn, song);
       final playlist = PlaylistEntity.fromMap(playlistId, rawPlaylist);
       if (playlist.isSystem) return;
-      if (!playlist.songIds.contains(songEntity.id)) {
+      if (allowDuplicate || !playlist.songIds.contains(songEntity.id)) {
         playlist.songIds.add(songEntity.id);
       }
       await playlistRecord.put(txn, playlist.toMap());

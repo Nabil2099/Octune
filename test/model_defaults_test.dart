@@ -7,6 +7,7 @@ import 'package:octune/data/local/database/song_entity.dart';
 import 'package:octune/data/models/discovery.dart';
 import 'package:octune/data/models/discovery_context.dart';
 import 'package:octune/data/models/lyrics.dart';
+import 'package:octune/data/models/smart_playlist.dart';
 import 'package:octune/data/models/song.dart';
 import 'package:octune/presentation/pages/search/search_page.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
@@ -226,6 +227,62 @@ void main() {
 
     expect(response.allSongs, [song]);
   });
+
+  test('Discovery item keeps optional score explanation', () {
+    const song = Song(
+      id: 'yt',
+      title: 'Song',
+      artist: 'Artist',
+      album: 'YouTube',
+      duration: Duration.zero,
+      source: SongSource.youtube,
+      youtubeId: 'yt',
+    );
+    const item = DiscoveryItem(
+      song: song,
+      score: 0.9,
+      reason: 'match',
+      explanation: {'semantic': 0.7, 'note': 'fresh'},
+    );
+
+    expect(item.explanation['semantic'], 0.7);
+    expect(item.explanation['note'], 'fresh');
+  });
+
+  test(
+    'Smart playlist sorting supports title, play count, and cache status',
+    () {
+      const alpha = Song(
+        id: '1',
+        title: 'Alpha',
+        artist: 'Zed',
+        album: 'Album B',
+        duration: Duration.zero,
+        source: SongSource.youtube,
+        youtubeId: 'a',
+        playCount: 2,
+        cacheStatus: SongCacheStatus.none,
+      );
+      const beta = Song(
+        id: '2',
+        title: 'Beta',
+        artist: 'Ann',
+        album: 'Album A',
+        duration: Duration.zero,
+        source: SongSource.youtube,
+        youtubeId: 'b',
+        playCount: 9,
+        cacheStatus: SongCacheStatus.cached,
+      );
+
+      expect(sortSongs([beta, alpha], SongSortMode.title), [alpha, beta]);
+      expect(sortSongs([alpha, beta], SongSortMode.mostPlayed), [beta, alpha]);
+      expect(sortSongs([alpha, beta], SongSortMode.downloadStatus), [
+        beta,
+        alpha,
+      ]);
+    },
+  );
 
   test(
     'Discovery context serializes favorites, playlists, queue, and recents',
