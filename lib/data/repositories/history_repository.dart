@@ -1,12 +1,9 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
 import '../local/database/history_entity.dart';
 import '../local/database/song_entity.dart';
 import '../models/song.dart';
-
-part 'history_repository.g.dart';
 
 class ContinueListeningItem {
   const ContinueListeningItem({
@@ -100,13 +97,14 @@ class _ArtistAccumulator {
 }
 
 class HistoryRepository {
-  const HistoryRepository();
+  const HistoryRepository(this._database);
+
+  final Database _database;
 
   Stream<List<Song>> watchRecentlyPlayed({int limit = 20}) async* {
-    final db = await AppDatabase.getInstance();
     yield* AppDatabase.historyStore
         .query(finder: Finder(sortOrders: [SortOrder('playedAt', false)]))
-        .onSnapshots(db)
+        .onSnapshots(_database)
         .asyncMap((records) async {
           final results = <Song>[];
           final seenIds = <String>{};
@@ -141,7 +139,7 @@ class HistoryRepository {
 
             final rawSong = await AppDatabase.songsStore
                 .record(localSongId)
-                .get(db);
+                .get(_database);
             if (rawSong == null) continue;
 
             seenIds.add(songId);
@@ -155,10 +153,9 @@ class HistoryRepository {
   Stream<List<ContinueListeningItem>> watchContinueListening({
     int limit = 10,
   }) async* {
-    final db = await AppDatabase.getInstance();
     yield* AppDatabase.historyStore
         .query(finder: Finder(sortOrders: [SortOrder('lastPlayedAt', false)]))
-        .onSnapshots(db)
+        .onSnapshots(_database)
         .asyncMap((records) async {
           final results = <ContinueListeningItem>[];
           final seenIds = <String>{};
@@ -171,7 +168,7 @@ class HistoryRepository {
             if (positionMs < 30000 || durationMs <= 0) continue;
             if (positionMs / durationMs >= 0.9) continue;
 
-            final song = await _songFromHistory(db, entry);
+            final song = await _songFromHistory(_database, entry);
             if (song == null) continue;
             final key = song.youtubeId ?? song.id;
             if (seenIds.contains(key)) continue;
@@ -194,8 +191,7 @@ class HistoryRepository {
   }
 
   Future<void> recordPlay(Song song) async {
-    final db = await AppDatabase.getInstance();
-    await db.transaction((txn) async {
+    await _database.transaction((txn) async {
       final item = HistoryEntity(
         id: 0,
         playedAt: DateTime.now().millisecondsSinceEpoch,
@@ -232,8 +228,7 @@ class HistoryRepository {
   ) async {
     if (position <= Duration.zero) return;
 
-    final db = await AppDatabase.getInstance();
-    await db.transaction((txn) async {
+    await _database.transaction((txn) async {
       final record = await _latestRecordForSong(txn, song);
       final now = DateTime.now().millisecondsSinceEpoch;
       if (record == null) {
@@ -266,8 +261,7 @@ class HistoryRepository {
     int topSongLimit = 8,
     int topArtistLimit = 8,
   }) async {
-    final db = await AppDatabase.getInstance();
-    final records = await AppDatabase.historyStore.find(db);
+    final records = await AppDatabase.historyStore.find(_database);
     final songsByKey = <String, _SongAccumulator>{};
     final artistsByName = <String, _ArtistAccumulator>{};
     var localPlays = 0;
@@ -277,7 +271,7 @@ class HistoryRepository {
 
     for (final record in records) {
       final entry = HistoryEntity.fromMap(record.key, record.value);
-      final song = await _songFromHistory(db, entry);
+      final song = await _songFromHistory(_database, entry);
       if (song == null) continue;
 
       final listened = _listenedDuration(entry, song);
@@ -348,9 +342,8 @@ class HistoryRepository {
   }
 
   Future<List<Song>> recentYoutubeSongs({int limit = 20}) async {
-    final db = await AppDatabase.getInstance();
     final records = await AppDatabase.historyStore.find(
-      db,
+      _database,
       finder: Finder(sortOrders: [SortOrder('playedAt', false)]),
     );
     final results = <Song>[];
@@ -459,14 +452,4 @@ class HistoryRepository {
     if (plays != 0) return plays;
     return b.listened.compareTo(a.listened);
   }
-}
-
-@riverpod
-HistoryRepository historyRepository(Ref ref) {
-  return const HistoryRepository();
-}
-
-@riverpod
-Stream<List<ContinueListeningItem>> continueListening(Ref ref) {
-  return ref.watch(historyRepositoryProvider).watchContinueListening();
 }

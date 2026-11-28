@@ -5,30 +5,24 @@ import 'package:just_audio/just_audio.dart';
 import '../domain/entities/octune_track.dart';
 
 class JustAudioEngine {
-  JustAudioEngine({AudioPlayer? player}) : _player = player ?? AudioPlayer() {
-    _player.playbackEventStream.listen(
-      (event) {},
-      onError: (Object error) {
-        _errorController.add(error.toString());
-      },
-    );
-  }
+  JustAudioEngine({AudioPlayer? player}) : _player = player ?? AudioPlayer();
 
   final AudioPlayer _player;
-  final StreamController<String> _errorController = StreamController<String>.broadcast();
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration> get bufferedPositionStream => _player.bufferedPositionStream;
-  
-  Stream<Duration> get durationStream => _player.durationStream
-      .map((d) => d ?? Duration.zero);
-      
+
+  Stream<Duration> get durationStream =>
+      _player.durationStream.map((d) => d ?? Duration.zero);
+
   Stream<bool> get playingStream => _player.playingStream;
-  
-  Stream<bool> get completedStream => _player.processingStateStream
-      .map((state) => state == ProcessingState.completed);
-      
-  Stream<String> get errorStream => _errorController.stream;
+
+  Stream<bool> get completedStream => _player.processingStateStream.map(
+    (state) => state == ProcessingState.completed,
+  );
+
+  Stream<String> get errorStream =>
+      _player.errorStream.map((error) => error.toString());
 
   Future<void> openTrack(
     OctuneTrack track, {
@@ -43,7 +37,7 @@ class JustAudioEngine {
     final headers = track.httpHeaders;
     final source = AudioSource.uri(
       Uri.parse(url),
-      headers: headers.map((k, v) => MapEntry(k, v.toString())),
+      headers: headers.isEmpty ? null : headers,
     );
 
     await _player.setAudioSource(source, initialPosition: initialPosition);
@@ -70,8 +64,5 @@ class JustAudioEngine {
     // Suppress as mpv-specific audio filter strings are not natively applicable in just_audio
   }
 
-  Future<void> dispose() async {
-    await _player.dispose();
-    await _errorController.close();
-  }
+  Future<void> dispose() => _player.dispose();
 }

@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../../../providers/song_provider.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_event.dart';
 
-class SplashPage extends ConsumerStatefulWidget {
+class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
 
   @override
-  ConsumerState<SplashPage> createState() => _SplashPageState();
+  State<SplashPage> createState() => _SplashPageState();
 }
 
-class _SplashPageState extends ConsumerState<SplashPage>
+class _SplashPageState extends State<SplashPage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _logoScale;
@@ -47,7 +48,7 @@ class _SplashPageState extends ConsumerState<SplashPage>
     _controller.forward();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(songSyncProvider.notifier).syncDeviceLibrary();
+      context.read<LibraryBloc>().add(DeviceLibrarySyncRequested());
     });
 
     Future<void>.delayed(const Duration(milliseconds: 1650), () {

@@ -1,37 +1,45 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/state/command_result.dart';
+import '../../../core/state/load_state.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/discovery.dart';
 import '../../../data/models/playlist.dart';
 import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
-import '../../../data/repositories/mixtape_feedback_repository.dart';
 import '../../../data/repositories/playlist_playback_state_repository.dart';
 import '../../../data/repositories/playlist_repository.dart';
-import '../../../providers/audio_provider.dart';
-import '../../../providers/discovery_controls_provider.dart';
-import '../../../providers/discovery_provider.dart';
-import '../../../providers/history_provider.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/playlist_provider.dart';
-import '../../../providers/song_provider.dart';
-import '../../../providers/smart_playlist_provider.dart';
-import '../../../services/cache/youtube_cache_service.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/audio/application/player_state.dart';
+import '../../../features/discovery/application/discovery_bloc.dart';
+import '../../../features/discovery/application/discovery_event.dart';
+import '../../../features/discovery/application/discovery_state.dart';
+import '../../../features/downloads/application/smart_downloads_bloc.dart';
+import '../../../features/downloads/application/smart_downloads_event.dart';
+import '../../../features/history/application/history_bloc.dart';
+import '../../../features/history/application/history_state.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_event.dart';
+import '../../../features/library/application/library_state.dart';
+import '../../../features/playlists/application/playlists_bloc.dart';
+import '../../../features/playlists/application/playlists_event.dart';
+import '../../../features/playlists/application/playlists_state.dart';
 import '../../widgets/playlist_card.dart';
 import '../../widgets/song_artwork.dart';
 import '../../widgets/song_tile.dart';
 
-class LibraryPage extends ConsumerStatefulWidget {
+class LibraryPage extends StatefulWidget {
   const LibraryPage({super.key});
 
   @override
-  ConsumerState<LibraryPage> createState() => _LibraryPageState();
+  State<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends ConsumerState<LibraryPage>
+class _LibraryPageState extends State<LibraryPage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
@@ -61,7 +69,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
           if (showRefresh)
             IconButton.filled(
               onPressed: () {
-                ref.read(discoveryDashboardProvider.notifier).refresh();
+                context.read<DiscoveryBloc>().add(DiscoveryRefreshed());
               },
               icon: const Icon(Icons.refresh_rounded),
               tooltip: 'Refresh Discovery',
@@ -97,10 +105,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
               );
 
               final playlistName = (name ?? '').trim();
-              if (playlistName.isEmpty) return;
-              await ref
-                  .read(playlistMutationsProvider.notifier)
-                  .create(playlistName);
+              if (playlistName.isEmpty || !context.mounted) return;
+              await context.read<PlaylistsBloc>().dispatch(
+                PlaylistCreated(playlistName),
+              );
             },
             icon: const Icon(Icons.playlist_add_rounded),
           ),
@@ -123,122 +131,147 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
   }
 }
 
-class _MixtapeTab extends ConsumerWidget {
+class _MixtapeTab extends StatelessWidget {
   const _MixtapeTab();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final recentlyPlayed = ref.watch(recentlyPlayedSongsProvider).value;
-    final youtubeSeeds =
-        (recentlyPlayed ?? const <Song>[])
-            .where((song) => song.isYoutube)
-            .take(5)
-            .toList();
+  Widget build(BuildContext context) {
+    return BlocSelector<HistoryBloc, HistoryState, List<Song>?>(
+      selector: (state) => state.recent.value,
+      builder: (context, recentlyPlayed) {
+        final youtubeSeeds =
+            (recentlyPlayed ?? const <Song>[])
+                .where((song) => song.isYoutube)
+                .take(5)
+                .toList();
 
-    if (youtubeSeeds.isEmpty) {
-      return const _CenteredMessage(
-        message: 'Play a few YouTube songs to build your Mixtape.',
-      );
-    }
-
-    final selectedMode = ref.watch(discoveryModeSelectionProvider);
-    final controlsAsync = ref.watch(discoveryControlsProvider);
-    final controls = controlsAsync.value ?? const DiscoveryControlsState();
-    final discoveryAsync = ref.watch(discoveryDashboardProvider);
-    final feedback = ref.watch(mixtapeFeedbackProvider).value ?? const [];
-    final likedById = {for (final item in feedback) item.youtubeId: item.liked};
-
-    return discoveryAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error:
-          (error, _) =>
-              Center(child: Text('Failed to build Discovery: $error')),
-      data: (response) {
-        if (response.sections.isEmpty) {
-          return _DiscoveryEmptyState(
-            seeds: youtubeSeeds,
-            onRefresh:
-                () => ref.read(discoveryDashboardProvider.notifier).refresh(),
+        if (youtubeSeeds.isEmpty) {
+          return const _CenteredMessage(
+            message: 'Play a few YouTube songs to build your Mixtape.',
           );
         }
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 120),
-          children: [
-            _CurrentVibeHeader(seeds: youtubeSeeds),
-            const SizedBox(height: 12),
-            _DiscoveryControlsPanel(
-              controls: controls,
-              suggestedArtists:
-                  response.allSongs.map((song) => song.artist).toSet().toList(),
-              onNoveltyChanged:
-                  (value) => ref
-                      .read(discoveryControlsProvider.notifier)
-                      .setNovelty(value),
-              onEnergyChanged:
-                  (value) => ref
-                      .read(discoveryControlsProvider.notifier)
-                      .setEnergy(value),
-              onVocalBiasChanged:
-                  (value) => ref
-                      .read(discoveryControlsProvider.notifier)
-                      .setVocalBias(value),
-              onAvoidArtist:
-                  (artist) => ref
-                      .read(discoveryControlsProvider.notifier)
-                      .toggleAvoidArtist(artist),
-              onApply:
-                  () => ref.read(discoveryDashboardProvider.notifier).refresh(),
-            ),
-            const SizedBox(height: 12),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children:
-                    DiscoveryMode.values.map((mode) {
-                      final isSelected = selectedMode == mode;
-                      final label = switch (mode) {
-                        DiscoveryMode.mixtape => 'Mixtape',
-                        DiscoveryMode.freshFinds => 'Fresh Finds',
-                        DiscoveryMode.deepCuts => 'Deep Cuts',
-                        DiscoveryMode.sameVibe => 'Same Vibe',
-                        DiscoveryMode.trackRadio => 'Track Radio',
-                      };
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          label: Text(label),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            if (selected) {
-                              ref
-                                  .read(discoveryDashboardProvider.notifier)
-                                  .refresh(mode: mode);
-                            }
-                          },
+        return BlocBuilder<DiscoveryBloc, DiscoveryState>(
+          buildWhen:
+              (previous, current) =>
+                  previous.mode != current.mode ||
+                  previous.controls != current.controls ||
+                  previous.dashboard != current.dashboard ||
+                  previous.feedback != current.feedback,
+          builder: (context, discovery) {
+            final selectedMode = discovery.mode;
+            final controls =
+                discovery.controls.value ?? const DiscoveryControlsState();
+            final discoveryAsync = discovery.dashboard;
+            final feedback = discovery.feedback.value ?? const [];
+
+            final likedById = {
+              for (final item in feedback) item.youtubeId: item.liked,
+            };
+
+            return discoveryAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error:
+                  (error, _) =>
+                      Center(child: Text('Failed to build Discovery: $error')),
+              data: (response) {
+                if (response.sections.isEmpty) {
+                  return _DiscoveryEmptyState(
+                    seeds: youtubeSeeds,
+                    onRefresh:
+                        () => context.read<DiscoveryBloc>().add(
+                          DiscoveryRefreshed(),
                         ),
+                  );
+                }
+
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 120),
+                  children: [
+                    _CurrentVibeHeader(seeds: youtubeSeeds),
+                    const SizedBox(height: 12),
+                    _DiscoveryControlsPanel(
+                      controls: controls,
+                      suggestedArtists:
+                          response.allSongs
+                              .map((song) => song.artist)
+                              .toSet()
+                              .toList(),
+                      onNoveltyChanged:
+                          (value) => context.read<DiscoveryBloc>().add(
+                            DiscoveryNoveltyChanged(value),
+                          ),
+                      onEnergyChanged:
+                          (value) => context.read<DiscoveryBloc>().add(
+                            DiscoveryEnergyChanged(value),
+                          ),
+                      onVocalBiasChanged:
+                          (value) => context.read<DiscoveryBloc>().add(
+                            DiscoveryVocalBiasChanged(value),
+                          ),
+                      onAvoidArtist:
+                          (artist) => context.read<DiscoveryBloc>().add(
+                            DiscoveryArtistToggled(artist),
+                          ),
+                      onApply:
+                          () => context.read<DiscoveryBloc>().add(
+                            DiscoveryRefreshed(),
+                          ),
+                    ),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children:
+                            DiscoveryMode.values.map((mode) {
+                              final isSelected = selectedMode == mode;
+                              final label = switch (mode) {
+                                DiscoveryMode.mixtape => 'Mixtape',
+                                DiscoveryMode.freshFinds => 'Fresh Finds',
+                                DiscoveryMode.deepCuts => 'Deep Cuts',
+                                DiscoveryMode.sameVibe => 'Same Vibe',
+                                DiscoveryMode.trackRadio => 'Track Radio',
+                              };
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(label),
+                                  selected: isSelected,
+                                  onSelected: (selected) {
+                                    if (selected) {
+                                      context.read<DiscoveryBloc>().add(
+                                        DiscoveryRefreshed(mode: mode),
+                                      );
+                                    }
+                                  },
+                                ),
+                              );
+                            }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ...response.sections.map((section) {
+                      final queue =
+                          section.items.map((item) => item.song).toList();
+                      return _DiscoverySectionView(
+                        section: section,
+                        likedById: likedById,
+                        onPlay: (item) {
+                          context.read<PlayerBloc>().add(
+                            PlaySongRequested(
+                              item.song,
+                              queue,
+                              origin: PlaybackOrigin.mixtape,
+                            ),
+                          );
+                        },
                       );
-                    }).toList(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ...response.sections.map((section) {
-              final queue = section.items.map((item) => item.song).toList();
-              return _DiscoverySectionView(
-                section: section,
-                likedById: likedById,
-                onPlay: (item) {
-                  ref
-                      .read(nowPlayingProvider.notifier)
-                      .playSong(
-                        item.song,
-                        queue,
-                        origin: PlaybackOrigin.mixtape,
-                      );
-                },
-              );
-            }),
-          ],
+                    }),
+                  ],
+                );
+              },
+            );
+          },
         );
       },
     );
@@ -510,7 +543,7 @@ class _TasteSlider extends StatelessWidget {
   }
 }
 
-class _DiscoveryTile extends ConsumerWidget {
+class _DiscoveryTile extends StatelessWidget {
   const _DiscoveryTile({
     required this.item,
     required this.isLiked,
@@ -522,7 +555,7 @@ class _DiscoveryTile extends ConsumerWidget {
   final VoidCallback onPlay;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final song = item.song;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -571,13 +604,16 @@ class _DiscoveryTile extends ConsumerWidget {
           children: [
             IconButton(
               onPressed: () async {
-                await ref
-                    .read(mixtapeFeedbackRepositoryProvider)
-                    .markLiked(song);
-                if (!song.isFavorite) {
-                  await ref
-                      .read(songSyncProvider.notifier)
-                      .toggleFavorite(song);
+                await context.read<DiscoveryBloc>().dispatch(
+                  DiscoveryFeedbackRequested(
+                    song,
+                    DiscoveryFeedbackAction.like,
+                  ),
+                );
+                if (!song.isFavorite && context.mounted) {
+                  await context.read<LibraryBloc>().dispatch(
+                    FavoriteToggled(song),
+                  );
                 }
               },
               icon: Icon(
@@ -588,10 +624,14 @@ class _DiscoveryTile extends ConsumerWidget {
             ),
             IconButton(
               onPressed: () async {
-                await ref
-                    .read(mixtapeFeedbackRepositoryProvider)
-                    .markNotInterested(song);
-                ref.read(discoveryDashboardProvider.notifier).refresh();
+                await context.read<DiscoveryBloc>().dispatch(
+                  DiscoveryFeedbackRequested(
+                    song,
+                    DiscoveryFeedbackAction.notInterested,
+                  ),
+                );
+                if (!context.mounted) return;
+                context.read<DiscoveryBloc>().add(DiscoveryRefreshed());
               },
               icon: const Icon(Icons.thumb_down_alt_outlined),
               tooltip: 'Not interested',
@@ -603,20 +643,22 @@ class _DiscoveryTile extends ConsumerWidget {
                   case _DiscoveryAction.why:
                     _showDiscoveryReason(context, item);
                   case _DiscoveryAction.playNext:
-                    final manager = await ref.read(
-                      audioQueueManagerProvider.future,
+                    await context.read<PlayerBloc>().dispatch(
+                      QueuePlayNextRequested(song),
                     );
-                    await manager.playNext(song);
                   case _DiscoveryAction.addToQueue:
-                    final manager = await ref.read(
-                      audioQueueManagerProvider.future,
+                    await context.read<PlayerBloc>().dispatch(
+                      QueueAddRequested(song),
                     );
-                    await manager.addToQueue(song);
                   case _DiscoveryAction.notInterested:
-                    await ref
-                        .read(mixtapeFeedbackRepositoryProvider)
-                        .markNotInterested(song);
-                    ref.read(discoveryDashboardProvider.notifier).refresh();
+                    await context.read<DiscoveryBloc>().dispatch(
+                      DiscoveryFeedbackRequested(
+                        song,
+                        DiscoveryFeedbackAction.notInterested,
+                      ),
+                    );
+                    if (!context.mounted) return;
+                    context.read<DiscoveryBloc>().add(DiscoveryRefreshed());
                 }
               },
               itemBuilder:
@@ -709,136 +751,146 @@ enum _FavoriteSongAction {
   redownload,
 }
 
-class _FavoritesTab extends ConsumerStatefulWidget {
+class _FavoritesTab extends StatefulWidget {
   const _FavoritesTab();
 
   @override
-  ConsumerState<_FavoritesTab> createState() => _FavoritesTabState();
+  State<_FavoritesTab> createState() => _FavoritesTabState();
 }
 
-class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
+class _FavoritesTabState extends State<_FavoritesTab> {
   SongSortMode _sortMode = SongSortMode.title;
   bool _bulkMode = false;
   final _selected = <String>{};
 
   @override
   Widget build(BuildContext context) {
-    final favoriteSongsAsync = ref.watch(favoriteSongsProvider);
-    return favoriteSongsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error:
-          (error, _) => Center(child: Text('Failed to load favorites: $error')),
-      data: (favorites) {
-        if (favorites.isEmpty) {
-          return const _CenteredMessage(message: 'No favorite songs yet.');
-        }
-        final sortedFavorites = sortSongs(favorites, _sortMode);
-        final continueState =
-            ref.watch(playlistPlaybackStateProvider('favorites')).value;
-        final downloadableSongs =
-            sortedFavorites.where((song) => song.isYoutube).toList();
-        final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
-        return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 120),
-          itemCount: sortedFavorites.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _FavoritesToolbar(
-                      sortMode: _sortMode,
-                      bulkMode: _bulkMode,
-                      selectedCount: _selected.length,
-                      continueState: continueState,
-                      onSortChanged: (mode) => setState(() => _sortMode = mode),
-                      onToggleBulk:
-                          () => setState(() {
-                            _bulkMode = !_bulkMode;
-                            if (!_bulkMode) _selected.clear();
-                          }),
-                      onDownload:
-                          canDownload
-                              ? () => _downloadFavorites(
-                                context,
-                                ref,
-                                _bulkMode && _selected.isNotEmpty
-                                    ? sortedFavorites
-                                        .where(
-                                          (song) => _selected.contains(
-                                            songIdentity(song),
-                                          ),
-                                        )
-                                        .where((song) => song.isYoutube)
-                                        .toList()
-                                    : downloadableSongs,
-                              )
-                              : null,
-                      onContinue:
-                          continueState == null
-                              ? null
-                              : () => _continueFromFavorites(
-                                continueState,
-                                sortedFavorites,
-                              ),
-                    ),
-                    if (_bulkMode && _selected.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Wrap(
-                          spacing: 8,
-                          children: [
-                            FilledButton.tonalIcon(
-                              onPressed: () => _playSelected(sortedFavorites),
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: const Text('Play selected'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => setState(_selected.clear),
-                              icon: const Icon(Icons.close_rounded),
-                              label: const Text('Clear'),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              );
+    return BlocBuilder<LibraryBloc, LibraryState>(
+      buildWhen:
+          (previous, current) =>
+              previous.favorites != current.favorites ||
+              previous.favoritePlayback != current.favoritePlayback,
+      builder: (context, library) {
+        final favoriteSongsAsync = library.favorites;
+        return favoriteSongsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error:
+              (error, _) =>
+                  Center(child: Text('Failed to load favorites: $error')),
+          data: (favorites) {
+            if (favorites.isEmpty) {
+              return const _CenteredMessage(message: 'No favorite songs yet.');
             }
-            final song = sortedFavorites[index - 1];
-            final key = songIdentity(song);
-            return SongTile(
-              song: song,
-              onTap:
-                  _bulkMode
-                      ? () => _toggleFavoriteSelection(key)
-                      : () async {
-                        await ref
-                            .read(playlistPlaybackStateRepositoryProvider)
-                            .save(surfaceId: 'favorites', song: song);
-                        ref
-                            .read(nowPlayingProvider.notifier)
-                            .playSong(song, sortedFavorites);
-                      },
-              onLongPress:
-                  () => setState(() {
-                    _bulkMode = true;
-                    _selected.add(key);
-                  }),
-              trailing:
-                  _bulkMode
-                      ? Checkbox(
-                        value: _selected.contains(key),
-                        onChanged: (_) => _toggleFavoriteSelection(key),
-                      )
-                      : IconButton(
-                        tooltip: 'Favorite actions',
-                        icon: const Icon(Icons.more_vert_rounded),
-                        onPressed:
-                            () => _showFavoriteActions(context, ref, song),
-                      ),
+            final sortedFavorites = sortSongs(favorites, _sortMode);
+            final continueState = library.favoritePlayback.value;
+            final downloadableSongs =
+                sortedFavorites.where((song) => song.isYoutube).toList();
+            final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
+            return ListView.builder(
+              padding: const EdgeInsets.only(bottom: 120),
+              itemCount: sortedFavorites.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _FavoritesToolbar(
+                          sortMode: _sortMode,
+                          bulkMode: _bulkMode,
+                          selectedCount: _selected.length,
+                          continueState: continueState,
+                          onSortChanged:
+                              (mode) => setState(() => _sortMode = mode),
+                          onToggleBulk:
+                              () => setState(() {
+                                _bulkMode = !_bulkMode;
+                                if (!_bulkMode) _selected.clear();
+                              }),
+                          onDownload:
+                              canDownload
+                                  ? () => _downloadFavorites(
+                                    context,
+                                    _bulkMode && _selected.isNotEmpty
+                                        ? sortedFavorites
+                                            .where(
+                                              (song) => _selected.contains(
+                                                songIdentity(song),
+                                              ),
+                                            )
+                                            .where((song) => song.isYoutube)
+                                            .toList()
+                                        : downloadableSongs,
+                                  )
+                                  : null,
+                          onContinue:
+                              continueState == null
+                                  ? null
+                                  : () => _continueFromFavorites(
+                                    continueState,
+                                    sortedFavorites,
+                                  ),
+                        ),
+                        if (_bulkMode && _selected.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Wrap(
+                              spacing: 8,
+                              children: [
+                                FilledButton.tonalIcon(
+                                  onPressed:
+                                      () => _playSelected(sortedFavorites),
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: const Text('Play selected'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(_selected.clear),
+                                  icon: const Icon(Icons.close_rounded),
+                                  label: const Text('Clear'),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }
+                final song = sortedFavorites[index - 1];
+                final key = songIdentity(song);
+                return SongTile(
+                  song: song,
+                  onTap:
+                      _bulkMode
+                          ? () => _toggleFavoriteSelection(key)
+                          : () {
+                            context.read<PlayerBloc>().add(
+                              PlaySongRequested(
+                                song,
+                                sortedFavorites,
+                                surfaceId: 'favorites',
+                              ),
+                            );
+                          },
+                  onLongPress:
+                      () => setState(() {
+                        _bulkMode = true;
+                        _selected.add(key);
+                      }),
+                  trailing:
+                      _bulkMode
+                          ? Checkbox(
+                            value: _selected.contains(key),
+                            onChanged: (_) => _toggleFavoriteSelection(key),
+                          )
+                          : IconButton(
+                            tooltip: 'Favorite actions',
+                            icon: const Icon(Icons.more_vert_rounded),
+                            onPressed:
+                                () => _showFavoriteActions(context, song),
+                          ),
+                );
+              },
             );
           },
         );
@@ -858,7 +910,7 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
             .where((song) => _selected.contains(songIdentity(song)))
             .toList();
     if (songs.isEmpty) return;
-    ref.read(nowPlayingProvider.notifier).playSong(songs.first, songs);
+    context.read<PlayerBloc>().add(PlaySongRequested(songs.first, songs));
   }
 
   void _continueFromFavorites(
@@ -869,16 +921,19 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
       (song) => songIdentity(song) == playbackState.songIdentity,
     );
     if (index == -1) return;
-    ref.read(nowPlayingProvider.notifier).playSong(favorites[index], favorites);
+    context.read<PlayerBloc>().add(
+      PlaySongRequested(favorites[index], favorites),
+    );
   }
 
   Future<void> _downloadFavorites(
     BuildContext context,
-    WidgetRef ref,
     List<Song> songs,
   ) async {
-    final service = await ref.read(youtubeCacheServiceProvider.future);
-    await service.queueDownloads(songs, sourceName: 'Liked songs');
+    final downloads = context.read<SmartDownloadsBloc>();
+    await downloads.dispatch(
+      DownloadSongsRequested(songs, sourceName: 'Liked songs'),
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -888,11 +943,7 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
     );
   }
 
-  Future<void> _showFavoriteActions(
-    BuildContext context,
-    WidgetRef ref,
-    Song song,
-  ) async {
+  Future<void> _showFavoriteActions(BuildContext context, Song song) async {
     final action = await showModalBottomSheet<_FavoriteSongAction>(
       context: context,
       showDragHandle: true,
@@ -954,49 +1005,41 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
           ),
     );
     if (action == null || !context.mounted) return;
-    await _handleFavoriteAction(context, ref, action, song);
+    await _handleFavoriteAction(context, action, song);
   }
 
   Future<void> _handleFavoriteAction(
     BuildContext context,
-    WidgetRef ref,
     _FavoriteSongAction action,
     Song song,
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     switch (action) {
       case _FavoriteSongAction.unlike:
-        await ref.read(songSyncProvider.notifier).toggleFavorite(song);
+        await context.read<LibraryBloc>().dispatch(FavoriteToggled(song));
         _showSnack(messenger, 'Removed "${song.title}" from favorites.');
       case _FavoriteSongAction.playNext:
-        final manager = await ref.read(audioQueueManagerProvider.future);
-        await manager.playNext(song);
+        await context.read<PlayerBloc>().dispatch(QueuePlayNextRequested(song));
         _showSnack(messenger, 'Will play "${song.title}" next.');
       case _FavoriteSongAction.addToQueue:
-        final manager = await ref.read(audioQueueManagerProvider.future);
-        await manager.addToQueue(song);
+        await context.read<PlayerBloc>().dispatch(QueueAddRequested(song));
         _showSnack(messenger, 'Added "${song.title}" to queue.');
       case _FavoriteSongAction.addToPlaylist:
-        await _addToPlaylist(context, ref, song);
+        await _addToPlaylist(context, song);
       case _FavoriteSongAction.download:
-        final service = await ref.read(youtubeCacheServiceProvider.future);
-        await service.queueDownload(song);
+        final downloads = context.read<SmartDownloadsBloc>();
+        await downloads.dispatch(DownloadSongsRequested([song]));
         _showSnack(messenger, 'Downloading "${song.title}".');
       case _FavoriteSongAction.redownload:
-        final service = await ref.read(youtubeCacheServiceProvider.future);
-        await service.removeCachedSong(song);
-        await service.queueDownload(song);
+        final downloads = context.read<SmartDownloadsBloc>();
+        await downloads.dispatch(SongRedownloadRequested(song));
         _showSnack(messenger, 'Redownloading "${song.title}".');
     }
   }
 
-  Future<void> _addToPlaylist(
-    BuildContext context,
-    WidgetRef ref,
-    Song song,
-  ) async {
+  Future<void> _addToPlaylist(BuildContext context, Song song) async {
     final messenger = ScaffoldMessenger.of(context);
-    final repository = ref.read(playlistRepositoryProvider);
+    final repository = context.read<PlaylistRepository>();
     final playlists =
         (await repository.getAll())
             .where((playlist) => !playlist.isSystem)
@@ -1005,23 +1048,19 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
 
     int? playlistId;
     if (playlists.isEmpty) {
-      playlistId = await _createPlaylist(context, ref);
+      playlistId = await _createPlaylist(context);
     } else {
-      playlistId = await _selectPlaylist(context, ref, playlists);
+      playlistId = await _selectPlaylist(context, playlists);
     }
-    if (playlistId == null) return;
+    if (playlistId == null || !context.mounted) return;
 
-    await ref
-        .read(playlistMutationsProvider.notifier)
-        .addSongModel(playlistId, song);
+    await context.read<PlaylistsBloc>().dispatch(
+      PlaylistSongAdded(playlistId, song),
+    );
     _showSnack(messenger, 'Added "${song.title}" to playlist.');
   }
 
-  Future<int?> _selectPlaylist(
-    BuildContext context,
-    WidgetRef ref,
-    List<Playlist> playlists,
-  ) {
+  Future<int?> _selectPlaylist(BuildContext context, List<Playlist> playlists) {
     return showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
@@ -1051,7 +1090,7 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
                   leading: const Icon(Icons.playlist_add_rounded),
                   title: const Text('Create playlist'),
                   onTap: () async {
-                    final id = await _createPlaylist(context, ref);
+                    final id = await _createPlaylist(context);
                     if (context.mounted) Navigator.of(context).pop(id);
                   },
                 ),
@@ -1061,7 +1100,7 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
     );
   }
 
-  Future<int?> _createPlaylist(BuildContext context, WidgetRef ref) async {
+  Future<int?> _createPlaylist(BuildContext context) async {
     final controller = TextEditingController();
     try {
       final name = await showDialog<String>(
@@ -1087,8 +1126,10 @@ class _FavoritesTabState extends ConsumerState<_FavoritesTab> {
             ),
       );
       final playlistName = (name ?? '').trim();
-      if (playlistName.isEmpty) return null;
-      return ref.read(playlistRepositoryProvider).create(playlistName);
+      if (playlistName.isEmpty || !context.mounted) return null;
+      return await context.read<PlaylistsBloc>().dispatch(
+        PlaylistCreated(playlistName),
+      );
     } finally {
       controller.dispose();
     }
@@ -1234,63 +1275,86 @@ class _FavoriteActionTile extends StatelessWidget {
   }
 }
 
-class _PlaylistsTab extends ConsumerWidget {
+class _PlaylistsTab extends StatelessWidget {
   const _PlaylistsTab();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final playlistsAsync = ref.watch(playlistsProvider);
-    final smartPlaylistsAsync = ref.watch(smartPlaylistsProvider);
-    if (playlistsAsync.isLoading || smartPlaylistsAsync.isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final playlistError = playlistsAsync.error;
-    if (playlistError != null) {
-      return Center(child: Text('Failed to load playlists: $playlistError'));
-    }
-    final smartError = smartPlaylistsAsync.error;
-    if (smartError != null) {
-      return Center(child: Text('Failed to load smart playlists: $smartError'));
-    }
-    final playlists = playlistsAsync.value ?? const <Playlist>[];
-    final smartPlaylists = smartPlaylistsAsync.value ?? const <SmartPlaylist>[];
-    if (playlists.isEmpty && smartPlaylists.isEmpty) {
-      return const _CenteredMessage(message: 'Create your first playlist.');
-    }
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 120),
-      children: [
-        if (smartPlaylists.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-            child: Text(
-              'Smart Playlists',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-        ...smartPlaylists.map((playlist) {
-          return PlaylistCard(
-            title: playlist.title,
-            count: playlist.songs.length,
-            onTap: () => context.push('/smart-playlist/${playlist.id}'),
-          );
-        }),
-        if (playlists.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-            child: Text(
-              'Your Playlists',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-        ...playlists.map((playlist) {
-          return PlaylistCard(
-            title: playlist.name,
-            count: playlist.songIds.length,
-            onTap: () => context.push('/playlist/${playlist.id}'),
-          );
-        }),
-      ],
+  Widget build(BuildContext context) {
+    return BlocSelector<
+      PlaylistsBloc,
+      PlaylistsState,
+      LoadState<List<Playlist>>
+    >(
+      selector: (state) => state.items,
+      builder: (context, playlistsAsync) {
+        return BlocSelector<
+          LibraryBloc,
+          LibraryState,
+          LoadState<List<SmartPlaylist>>
+        >(
+          selector: (state) => state.smartPlaylists,
+          builder: (context, smartPlaylistsAsync) {
+            if (playlistsAsync.isLoading || smartPlaylistsAsync.isLoading) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final playlistError = playlistsAsync.error;
+            if (playlistError != null) {
+              return Center(
+                child: Text('Failed to load playlists: $playlistError'),
+              );
+            }
+            final smartError = smartPlaylistsAsync.error;
+            if (smartError != null) {
+              return Center(
+                child: Text('Failed to load smart playlists: $smartError'),
+              );
+            }
+            final playlists = playlistsAsync.value ?? const <Playlist>[];
+            final smartPlaylists =
+                smartPlaylistsAsync.value ?? const <SmartPlaylist>[];
+            if (playlists.isEmpty && smartPlaylists.isEmpty) {
+              return const _CenteredMessage(
+                message: 'Create your first playlist.',
+              );
+            }
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 120),
+              children: [
+                if (smartPlaylists.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Text(
+                      'Smart Playlists',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ...smartPlaylists.map((playlist) {
+                  return PlaylistCard(
+                    title: playlist.title,
+                    count: playlist.songs.length,
+                    onTap: () => context.push('/smart-playlist/${playlist.id}'),
+                  );
+                }),
+                if (playlists.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+                    child: Text(
+                      'Your Playlists',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ...playlists.map((playlist) {
+                  return PlaylistCard(
+                    title: playlist.name,
+                    count: playlist.songIds.length,
+                    onTap: () => context.push('/playlist/${playlist.id}'),
+                  );
+                }),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

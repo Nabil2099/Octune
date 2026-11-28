@@ -2,20 +2,30 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/command_result.dart';
+import '../../../core/state/load_state.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/playlist.dart';
 import '../../../data/models/song.dart';
-import '../../../data/repositories/mixtape_feedback_repository.dart';
 import '../../../data/repositories/playlist_repository.dart';
-import '../../../providers/audio_provider.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/playlist_provider.dart';
-import '../../../providers/search_provider.dart';
-import '../../../providers/song_provider.dart';
+import '../../../data/repositories/song_repository.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/discovery/application/discovery_bloc.dart';
+import '../../../features/discovery/application/discovery_event.dart';
+import '../../../features/downloads/application/smart_downloads_bloc.dart';
+import '../../../features/downloads/application/smart_downloads_event.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_event.dart';
+import '../../../features/library/application/library_state.dart';
+import '../../../features/playlists/application/playlists_bloc.dart';
+import '../../../features/playlists/application/playlists_event.dart';
+import '../../../features/search/application/search_bloc.dart';
+import '../../../features/search/application/search_event.dart';
+import '../../../features/search/application/search_state.dart';
 import '../../../services/audio/audio_queue_manager.dart';
-import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/song_tile.dart';
 
 enum _SearchSongAction {
@@ -46,16 +56,16 @@ List<Song> buildPlaybackWindow(List<Song> songs, Song selected) {
   return window;
 }
 
-class SearchPage extends ConsumerStatefulWidget {
+class SearchPage extends StatefulWidget {
   const SearchPage({super.key, this.initialQuery});
 
   final String? initialQuery;
 
   @override
-  ConsumerState<SearchPage> createState() => _SearchPageState();
+  State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends ConsumerState<SearchPage> {
+class _SearchPageState extends State<SearchPage> {
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _linkController = TextEditingController();
   _SearchFilter _filter = _SearchFilter.all;
@@ -86,9 +96,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _submitSearch() {
     _linkSearchActive = false;
-    ref
-        .read(searchProvider(SearchScope.main).notifier)
-        .search(_controller.text);
+    context.read<SearchBloc>().add(
+      SearchRequested(SearchScope.main, _controller.text),
+    );
   }
 
   void _submitLinkSearch() {
@@ -96,7 +106,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (link.isEmpty) return;
     _showLinkSearch = true;
     _linkSearchActive = true;
-    ref.read(searchProvider(SearchScope.main).notifier).search(link);
+    context.read<SearchBloc>().add(SearchRequested(SearchScope.main, link));
   }
 
   void _retrySearch() {
@@ -106,14 +116,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _clearSearch() {
     _controller.clear();
     _linkSearchActive = false;
-    ref.read(searchProvider(SearchScope.main).notifier).search('');
+    context.read<SearchBloc>().add(SearchRequested(SearchScope.main, ''));
   }
 
   void _clearLinkSearch() {
     _linkController.clear();
     if (_linkSearchActive) {
       _linkSearchActive = false;
-      ref.read(searchProvider(SearchScope.main).notifier).search('');
+      context.read<SearchBloc>().add(SearchRequested(SearchScope.main, ''));
     }
   }
 
@@ -125,21 +135,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _linkSearchActive = false;
     _controller.text = query;
     _controller.selection = TextSelection.collapsed(offset: query.length);
-    ref.read(searchProvider(SearchScope.main).notifier).search(query);
+    context.read<SearchBloc>().add(SearchRequested(SearchScope.main, query));
   }
 
   Future<void> _handleSongAction(_SearchSongAction action, Song song) async {
     switch (action) {
       case _SearchSongAction.like:
-        final favorites = await ref.read(favoriteSongsProvider.future);
+        final favorites = await context
+            .read<SongRepository>()
+            .getAllSongs()
+            .then((songs) => songs.where((song) => song.isFavorite).toList());
         final songKey = song.youtubeId ?? song.id;
         final alreadyLiked = favorites.any(
           (favorite) =>
               favorite.id == song.id ||
               (favorite.youtubeId ?? favorite.id) == songKey,
         );
+        if (!mounted) return;
         if (!alreadyLiked) {
-          await ref.read(songSyncProvider.notifier).toggleFavorite(song);
+          await context.read<LibraryBloc>().dispatch(FavoriteToggled(song));
         }
         _showSnack(
           alreadyLiked
@@ -149,7 +163,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         return;
       case _SearchSongAction.notInterested:
         if (song.isYoutube) {
-          await ref.read(mixtapeFeedbackRepositoryProvider).recordSkip(song);
+          await context.read<DiscoveryBloc>().dispatch(
+            DiscoveryFeedbackRequested(song, DiscoveryFeedbackAction.skip),
+          );
           _showSnack('Marked "${song.title}" as not interested.');
         } else {
           _showSnack('Not interested is used for YouTube recommendations.');
@@ -159,44 +175,43 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         await _addToPlaylist(song);
         return;
       case _SearchSongAction.playNext:
-        final manager = await ref.read(audioQueueManagerProvider.future);
-        await manager.playNext(song);
+        await context.read<PlayerBloc>().dispatch(QueuePlayNextRequested(song));
         _showSnack('Will play "${song.title}" next.');
         return;
       case _SearchSongAction.addToQueue:
-        final manager = await ref.read(audioQueueManagerProvider.future);
-        await manager.addToQueue(song);
+        await context.read<PlayerBloc>().dispatch(QueueAddRequested(song));
         _showSnack('Added "${song.title}" to queue.');
         return;
       case _SearchSongAction.download:
-        final service = await ref.read(youtubeCacheServiceProvider.future);
-        unawaited(service.queueDownload(song));
+        final downloads = context.read<SmartDownloadsBloc>();
+        downloads.add(DownloadSongsRequested([song]));
         _showSnack('Downloading "${song.title}" for offline playback.');
         return;
       case _SearchSongAction.removeDownload:
-        final service = await ref.read(youtubeCacheServiceProvider.future);
-        await service.removeCachedSong(song);
+        final downloads = context.read<SmartDownloadsBloc>();
+        await downloads.dispatch(CachedSongRemovalRequested(song));
         _showSnack('Removed offline cache for "${song.title}".');
         return;
     }
   }
 
   Future<void> _addToPlaylist(Song song) async {
-    final repository = ref.read(playlistRepositoryProvider);
+    final repository = context.read<PlaylistRepository>();
     final playlists =
         (await repository.getAll())
             .where((playlist) => !playlist.isSystem)
             .toList();
 
+    if (!mounted) return;
     final playlistId =
         playlists.isEmpty
             ? await _createPlaylist()
             : await _selectPlaylist(playlists);
-    if (playlistId == null) return;
+    if (playlistId == null || !mounted) return;
 
-    await ref
-        .read(playlistMutationsProvider.notifier)
-        .addSongModel(playlistId, song);
+    await context.read<PlaylistsBloc>().dispatch(
+      PlaylistSongAdded(playlistId, song),
+    );
     _showSnack('Added "${song.title}" to playlist.');
   }
 
@@ -266,8 +281,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     controller.dispose();
 
     final playlistName = (name ?? '').trim();
-    if (playlistName.isEmpty) return null;
-    return ref.read(playlistRepositoryProvider).create(playlistName);
+    if (playlistName.isEmpty || !mounted) return null;
+    return context.read<PlaylistsBloc>().dispatch(
+      PlaylistCreated(playlistName),
+    );
   }
 
   void _showSnack(String message) {
@@ -294,168 +311,186 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final searchState = ref.watch(searchProvider(SearchScope.main));
-    final favorites = ref.watch(favoriteSongsProvider).value ?? const <Song>[];
-
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Search',
-                          style: Theme.of(context).textTheme.displaySmall
-                              ?.copyWith(fontWeight: FontWeight.w900),
-                        ),
-                        const SizedBox(height: 12),
-                        _SearchField(
-                          controller: _controller,
-                          onSubmitted: _submitSearch,
-                          onClear: _clearSearch,
-                        ),
-                        const SizedBox(height: 8),
-                        AnimatedCrossFade(
-                          duration: const Duration(milliseconds: 220),
-                          crossFadeState:
-                              _showLinkSearch
-                                  ? CrossFadeState.showSecond
-                                  : CrossFadeState.showFirst,
-                          firstChild: Align(
-                            alignment: Alignment.centerLeft,
-                            child: FilledButton.tonalIcon(
-                              onPressed: _toggleLinkSearch,
-                              icon: const Icon(Icons.link_rounded),
-                              label: const Text('Paste YouTube link'),
+    return BlocSelector<SearchBloc, SearchState, LoadState<SearchResults>>(
+      selector: (state) => state.main,
+      builder: (context, searchState) {
+        return BlocSelector<LibraryBloc, LibraryState, List<Song>>(
+          selector: (state) => state.favorites.value ?? const <Song>[],
+          builder: (context, favorites) {
+            return Scaffold(
+              body: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 920),
+                    child: CustomScrollView(
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Search',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .displaySmall
+                                      ?.copyWith(fontWeight: FontWeight.w900),
+                                ),
+                                const SizedBox(height: 12),
+                                _SearchField(
+                                  controller: _controller,
+                                  onSubmitted: _submitSearch,
+                                  onClear: _clearSearch,
+                                ),
+                                const SizedBox(height: 8),
+                                AnimatedCrossFade(
+                                  duration: const Duration(milliseconds: 220),
+                                  crossFadeState:
+                                      _showLinkSearch
+                                          ? CrossFadeState.showSecond
+                                          : CrossFadeState.showFirst,
+                                  firstChild: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: _toggleLinkSearch,
+                                      icon: const Icon(Icons.link_rounded),
+                                      label: const Text('Paste YouTube link'),
+                                    ),
+                                  ),
+                                  secondChild: _YoutubeLinkField(
+                                    controller: _linkController,
+                                    onSubmitted: _submitLinkSearch,
+                                    onClear: _clearLinkSearch,
+                                    onCollapse: _toggleLinkSearch,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                _SearchFilters(
+                                  selected: _filter,
+                                  onSelected:
+                                      (filter) =>
+                                          setState(() => _filter = filter),
+                                ),
+                              ],
                             ),
                           ),
-                          secondChild: _YoutubeLinkField(
-                            controller: _linkController,
-                            onSubmitted: _submitLinkSearch,
-                            onClear: _clearLinkSearch,
-                            onCollapse: _toggleLinkSearch,
-                          ),
                         ),
-                        const SizedBox(height: 10),
-                        _SearchFilters(
-                          selected: _filter,
-                          onSelected:
-                              (filter) => setState(() => _filter = filter),
+                        ...searchState.when(
+                          loading:
+                              () => [
+                                const SliverFillRemaining(
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                ),
+                              ],
+                          error:
+                              (error, stack) => [
+                                SliverFillRemaining(
+                                  child: _SearchStatus(
+                                    icon: Icons.error_outline_rounded,
+                                    title: 'Search Failed',
+                                    message: error.toString(),
+                                    actionLabel: 'Retry',
+                                    onAction: _retrySearch,
+                                  ),
+                                ),
+                              ],
+                          data: (results) {
+                            final filtered = _filteredResults(
+                              results,
+                              favorites,
+                            );
+                            if (filtered.local.isEmpty &&
+                                filtered.youtube.isEmpty) {
+                              final hasQuery =
+                                  _controller.text.trim().isNotEmpty ||
+                                  (_linkSearchActive &&
+                                      _linkController.text.trim().isNotEmpty);
+                              if (!hasQuery) {
+                                return [
+                                  SliverToBoxAdapter(
+                                    child: _SearchDiscovery(
+                                      onQuery: _searchSuggestion,
+                                    ),
+                                  ),
+                                ];
+                              }
+                              return [
+                                const SliverFillRemaining(
+                                  child: _SearchStatus(
+                                    icon: Icons.music_off_rounded,
+                                    title: 'No Results',
+                                    message:
+                                        'Try searching local files or YouTube Music.',
+                                  ),
+                                ),
+                              ];
+                            }
+
+                            return [
+                              SliverMainAxisGroup(
+                                slivers: [
+                                  if (filtered.local.isNotEmpty)
+                                    _ResultSection(
+                                      title:
+                                          _filter == _SearchFilter.favorites
+                                              ? 'Favorites'
+                                              : 'Local',
+                                      songs: filtered.local,
+                                      onTap: (song) {
+                                        final queue = buildPlaybackWindow(
+                                          filtered.local,
+                                          song,
+                                        );
+                                        _debugPlaybackTap(
+                                          scope: 'local',
+                                          songs: filtered.local,
+                                          queue: queue,
+                                          selected: song,
+                                        );
+                                        context.read<PlayerBloc>().add(
+                                          PlaySongRequested(song, queue),
+                                        );
+                                      },
+                                      onAction: _handleSongAction,
+                                    ),
+                                  if (filtered.youtube.isNotEmpty)
+                                    _ResultSection(
+                                      title: 'YouTube Music',
+                                      songs: filtered.youtube,
+                                      onTap: (song) {
+                                        final queue = buildPlaybackWindow(
+                                          filtered.youtube,
+                                          song,
+                                        );
+                                        _debugPlaybackTap(
+                                          scope: 'youtube',
+                                          songs: filtered.youtube,
+                                          queue: queue,
+                                          selected: song,
+                                        );
+                                        context.read<PlayerBloc>().add(
+                                          PlaySongRequested(song, queue),
+                                        );
+                                      },
+                                      onAction: _handleSongAction,
+                                    ),
+                                ],
+                              ),
+                            ];
+                          },
                         ),
                       ],
                     ),
                   ),
                 ),
-                ...searchState.when(
-                  loading:
-                      () => [
-                        const SliverFillRemaining(
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                      ],
-                  error:
-                      (error, stack) => [
-                        SliverFillRemaining(
-                          child: _SearchStatus(
-                            icon: Icons.error_outline_rounded,
-                            title: 'Search Failed',
-                            message: error.toString(),
-                            actionLabel: 'Retry',
-                            onAction: _retrySearch,
-                          ),
-                        ),
-                      ],
-                  data: (results) {
-                    final filtered = _filteredResults(results, favorites);
-                    if (filtered.local.isEmpty && filtered.youtube.isEmpty) {
-                      final hasQuery =
-                          _controller.text.trim().isNotEmpty ||
-                          (_linkSearchActive &&
-                              _linkController.text.trim().isNotEmpty);
-                      if (!hasQuery) {
-                        return [
-                          SliverToBoxAdapter(
-                            child: _SearchDiscovery(onQuery: _searchSuggestion),
-                          ),
-                        ];
-                      }
-                      return [
-                        const SliverFillRemaining(
-                          child: _SearchStatus(
-                            icon: Icons.music_off_rounded,
-                            title: 'No Results',
-                            message:
-                                'Try searching local files or YouTube Music.',
-                          ),
-                        ),
-                      ];
-                    }
-
-                    return [
-                      SliverMainAxisGroup(
-                        slivers: [
-                          if (filtered.local.isNotEmpty)
-                            _ResultSection(
-                              title:
-                                  _filter == _SearchFilter.favorites
-                                      ? 'Favorites'
-                                      : 'Local',
-                              songs: filtered.local,
-                              onTap: (song) {
-                                final queue = buildPlaybackWindow(
-                                  filtered.local,
-                                  song,
-                                );
-                                _debugPlaybackTap(
-                                  scope: 'local',
-                                  songs: filtered.local,
-                                  queue: queue,
-                                  selected: song,
-                                );
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .playSong(song, queue);
-                              },
-                              onAction: _handleSongAction,
-                            ),
-                          if (filtered.youtube.isNotEmpty)
-                            _ResultSection(
-                              title: 'YouTube Music',
-                              songs: filtered.youtube,
-                              onTap: (song) {
-                                final queue = buildPlaybackWindow(
-                                  filtered.youtube,
-                                  song,
-                                );
-                                _debugPlaybackTap(
-                                  scope: 'youtube',
-                                  songs: filtered.youtube,
-                                  queue: queue,
-                                  selected: song,
-                                );
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .playSong(song, queue);
-                              },
-                              onAction: _handleSongAction,
-                            ),
-                        ],
-                      ),
-                    ];
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 

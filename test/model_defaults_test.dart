@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:octune/app_dependencies.dart';
+import 'package:octune/core/diagnostics/crash_reporter.dart';
+import 'package:octune/core/state/load_state.dart';
 import 'package:octune/core/utils/youtube_link_parser.dart';
 import 'package:octune/data/local/database/history_entity.dart';
 import 'package:octune/data/local/database/song_entity.dart';
@@ -9,15 +12,22 @@ import 'package:octune/data/models/discovery_context.dart';
 import 'package:octune/data/models/lyrics.dart';
 import 'package:octune/data/models/smart_playlist.dart';
 import 'package:octune/data/models/song.dart';
+import 'package:octune/data/repositories/lyrics_repository.dart';
+import 'package:octune/data/repositories/playlist_repository.dart';
+import 'package:octune/features/audio/application/player_bloc.dart';
+import 'package:octune/features/audio/application/player_state.dart';
+import 'package:octune/features/lyrics/application/lyrics_bloc.dart';
+import 'package:octune/features/playlists/application/playlists_bloc.dart';
+import 'package:octune/features/search/application/search_bloc.dart';
+import 'package:octune/features/search/application/search_state.dart';
+import 'package:octune/features/settings/application/settings_bloc.dart';
+import 'package:octune/features/settings/application/settings_event.dart';
+import 'package:octune/features/settings/application/settings_state.dart';
 import 'package:octune/presentation/pages/search/search_page.dart';
 import 'package:octune/presentation/player/lyrics_view.dart';
 import 'package:octune/presentation/player/mini_player.dart';
-import 'package:octune/providers/lyrics_provider.dart';
-import 'package:octune/providers/now_playing_provider.dart';
-import 'package:octune/providers/search_provider.dart';
-import 'package:octune/providers/settings_provider.dart';
-import 'package:octune/providers/tidal_shift_settings_provider.dart';
 import 'package:octune/services/audio/audio_queue_manager.dart';
+import 'package:sembast/sembast_memory.dart';
 
 void main() {
   test('SongEntity defaults uncached YouTube metadata safely', () {
@@ -52,12 +62,12 @@ void main() {
     expect(sanitizeTidalShiftSeconds(99), defaultTidalShiftSeconds);
   });
 
-  test('Search scopes are distinct provider keys', () {
-    expect(SearchScope.main, isNot(SearchScope.playlistAdd));
-    expect(
-      searchProvider(SearchScope.main),
-      isNot(searchProvider(SearchScope.playlistAdd)),
-    );
+  test('Search scopes keep independent results', () {
+    const original = SearchState();
+    const loading = Loading<SearchResults>();
+    final changed = original.update(SearchScope.main, loading);
+    expect(changed.forScope(SearchScope.main), loading);
+    expect(changed.forScope(SearchScope.playlistAdd), original.playlistAdd);
   });
 
   test('YouTube link parser extracts supported video URLs', () {
@@ -373,6 +383,47 @@ void main() {
     expect(window[1].youtubeId, 'video-b');
   });
 
+  testWidgets(
+    'app injects one database into its playlist BLoC and repository',
+    (tester) async {
+      final database =
+          (await tester.runAsync(() async {
+            final database = await databaseFactoryMemory.openDatabase(
+              'octune-di-test',
+            );
+            await PlaylistRepository(database).create('Road trip');
+            return database;
+          }))!;
+      addTearDown(database.close);
+      late PlaylistsBloc playlists;
+      late PlaylistRepository repository;
+
+      await tester.pumpWidget(
+        AppDependencies(
+          database: database,
+          crashReporter: const CrashReporter(dsn: ''),
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) {
+                expect(context.read<Database>(), same(database));
+                expect(context.read<SearchBloc>().state, const SearchState());
+                playlists = context.read<PlaylistsBloc>();
+                repository = context.read<PlaylistRepository>();
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      final saved = await tester.runAsync(repository.getAll);
+      expect(saved?.last.name, 'Road trip');
+      expect(playlists.isClosed, isFalse);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    },
+  );
+
   testWidgets('LyricsView shows disabled state without fetching lyrics', (
     tester,
   ) async {
@@ -386,13 +437,14 @@ void main() {
       youtubeId: 'yt',
     );
 
+    final settings = SettingsBloc(_UnusedDatabase());
+    addTearDown(settings.close);
+    settings.add(const LyricsEnabledChanged(false));
+    await settings.stream.firstWhere((state) => !state.lyricsEnabled);
+
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appSettingsProvider.overrideWithValue(
-            const AppSettingsState(lyricsEnabled: false),
-          ),
-        ],
+      BlocProvider.value(
+        value: settings,
         child: const MaterialApp(home: Scaffold(body: LyricsView(song: song))),
       ),
     );
@@ -411,7 +463,6 @@ void main() {
       source: SongSource.youtube,
       youtubeId: 'yt',
     );
-    final request = LyricsRequest.fromSong(song);
     const entry = LyricsEntry(
       songId: 'yt',
       source: LyricsSource.youtube,
@@ -426,19 +477,25 @@ void main() {
     Duration? tappedPosition;
 
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appSettingsProvider.overrideWithValue(
-            const AppSettingsState(lyricsAutoScroll: false),
+      MultiBlocProvider(
+        providers: [
+          BlocProvider(
+            create:
+                (_) =>
+                    SettingsBloc(_UnusedDatabase())
+                      ..add(const LyricsAutoScrollChanged(false)),
           ),
-          nowPlayingProvider.overrideWithValue(
-            NowPlayingState(
-              song: song,
-              position: Duration(milliseconds: 1200),
-              total: Duration(minutes: 3),
-            ),
+          BlocProvider<PlayerBloc>(
+            create:
+                (_) => _PlayerSnapshot(
+                  const PlayerState(
+                    song: song,
+                    position: Duration(milliseconds: 1200),
+                    total: Duration(minutes: 3),
+                  ),
+                ),
           ),
-          lyricsProvider(request).overrideWith((ref) => entry),
+          BlocProvider(create: (_) => LyricsBloc(_LyricsStub(entry))),
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -456,4 +513,31 @@ void main() {
 
     expect(tappedPosition, const Duration(milliseconds: 2500));
   });
+}
+
+class _UnusedDatabase extends Fake implements Database {}
+
+class _PlayerSnapshot extends Fake implements PlayerBloc {
+  _PlayerSnapshot(this.state);
+
+  @override
+  final PlayerState state;
+
+  @override
+  Stream<PlayerState> get stream => const Stream.empty();
+
+  @override
+  Future<void> close() async {}
+}
+
+class _LyricsStub extends Fake implements LyricsRepository {
+  _LyricsStub(this.entry);
+
+  final LyricsEntry entry;
+
+  @override
+  Future<LyricsEntry> getLyrics(
+    LyricsRequest request, {
+    bool forceRefresh = false,
+  }) async => entry;
 }

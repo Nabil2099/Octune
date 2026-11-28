@@ -1,27 +1,31 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
 import '../models/song.dart';
 
-final playlistPlaybackStateRepositoryProvider =
-    Provider<PlaylistPlaybackStateRepository>((ref) {
-      return const PlaylistPlaybackStateRepository();
-    });
-
-final playlistPlaybackStateProvider =
-    FutureProvider.family<PlaylistPlaybackState?, String>((ref, surfaceId) {
-      return ref.watch(playlistPlaybackStateRepositoryProvider).get(surfaceId);
-    });
-
 class PlaylistPlaybackStateRepository {
-  const PlaylistPlaybackStateRepository();
+  const PlaylistPlaybackStateRepository(this._database);
+
+  final Database _database;
 
   Future<PlaylistPlaybackState?> get(String surfaceId) async {
-    final db = await AppDatabase.getInstance();
-    final raw = await AppDatabase.settingsStore.record(_key(surfaceId)).get(db);
+    final raw = await AppDatabase.settingsStore
+        .record(_key(surfaceId))
+        .get(_database);
     if (raw == null) return null;
     return PlaylistPlaybackState.fromMap(raw);
+  }
+
+  Stream<PlaylistPlaybackState?> watch(String surfaceId) async* {
+    yield* AppDatabase.settingsStore
+        .record(_key(surfaceId))
+        .onSnapshot(_database)
+        .map(
+          (snapshot) =>
+              snapshot == null
+                  ? null
+                  : PlaylistPlaybackState.fromMap(snapshot.value),
+        );
   }
 
   Future<void> save({
@@ -29,7 +33,6 @@ class PlaylistPlaybackStateRepository {
     required Song song,
     Duration position = Duration.zero,
   }) async {
-    final db = await AppDatabase.getInstance();
     final state = PlaylistPlaybackState(
       surfaceId: surfaceId,
       songIdentity: song.youtubeId ?? song.localPath ?? song.id,
@@ -40,7 +43,7 @@ class PlaylistPlaybackStateRepository {
     );
     await AppDatabase.settingsStore
         .record(_key(surfaceId))
-        .put(db, state.toMap());
+        .put(_database, state.toMap());
   }
 
   String _key(String surfaceId) => 'playlist_playback_state:$surfaceId';

@@ -1,57 +1,83 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/load_state.dart';
 import '../../../data/models/backend_health.dart';
 import '../../../data/repositories/backend_health_repository.dart';
+import '../../../features/diagnostics/application/diagnostics_bloc.dart';
+import '../../../features/diagnostics/application/diagnostics_event.dart';
+import '../../../features/diagnostics/application/diagnostics_state.dart';
 
-class BackendHealthPage extends ConsumerWidget {
+class BackendHealthPage extends StatefulWidget {
   const BackendHealthPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final readiness = ref.watch(backendReadinessProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Backend Health'),
-        actions: [
-          IconButton(
-            tooltip: 'Run checks again',
-            onPressed: () => ref.invalidate(backendReadinessProvider),
-            icon: const Icon(Icons.refresh_rounded),
+  State<BackendHealthPage> createState() => _BackendHealthPageState();
+}
+
+class _BackendHealthPageState extends State<BackendHealthPage> {
+  @override
+  void initState() {
+    super.initState();
+    context.read<DiagnosticsBloc>().add(const BackendReadinessRequested());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocSelector<
+      DiagnosticsBloc,
+      DiagnosticsState,
+      LoadState<BackendReadiness>
+    >(
+      selector: (state) => state.readiness,
+      builder: (context, readiness) {
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Backend Health'),
+            actions: [
+              IconButton(
+                tooltip: 'Run checks again',
+                onPressed:
+                    () => context.read<DiagnosticsBloc>().add(
+                      const BackendReadinessRequested(),
+                    ),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
           ),
-        ],
-      ),
-      body: readiness.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error:
-            (error, _) => _HealthMessage(
-              icon: Icons.cloud_off_rounded,
-              title: 'Backend unavailable',
-              message: '$error',
-            ),
-        data:
-            (result) => ListView(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 120),
-              children: [
-                _HealthSummary(result: result),
-                const SizedBox(height: 12),
-                _ComponentTile(
-                  title: 'API',
-                  component: result.health.upstream,
-                  fallbackMs: result.searchMs,
+          body: readiness.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error:
+                (error, _) => _HealthMessage(
+                  icon: Icons.cloud_off_rounded,
+                  title: 'Backend unavailable',
+                  message: '$error',
                 ),
-                _ComponentTile(
-                  title: 'Streaming',
-                  component: result.health.streaming,
+            data:
+                (result) => ListView(
+                  padding: const EdgeInsets.fromLTRB(14, 14, 14, 120),
+                  children: [
+                    _HealthSummary(result: result),
+                    const SizedBox(height: 12),
+                    _ComponentTile(
+                      title: 'API',
+                      component: result.health.upstream,
+                      fallbackMs: result.searchMs,
+                    ),
+                    _ComponentTile(
+                      title: 'Streaming',
+                      component: result.health.streaming,
+                    ),
+                    _ComponentTile(
+                      title: 'Discovery',
+                      component: result.health.discovery,
+                      fallbackMs: result.discoveryMs,
+                    ),
+                  ],
                 ),
-                _ComponentTile(
-                  title: 'Discovery',
-                  component: result.health.discovery,
-                  fallbackMs: result.discoveryMs,
-                ),
-              ],
-            ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

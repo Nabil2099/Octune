@@ -1,24 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../providers/now_playing_provider.dart';
-import '../diagnostics/crash_reporter.dart';
 
+import '../../data/models/smart_playlist.dart';
+import '../../features/audio/application/player_bloc.dart';
+import '../../features/audio/application/player_state.dart';
 import '../../presentation/pages/home/home_page.dart';
-import '../../presentation/pages/library/library_page.dart';
-import '../../presentation/pages/search/search_page.dart';
-import '../../presentation/pages/settings/settings_page.dart';
-import '../../presentation/pages/settings/backend_health_page.dart';
-import '../../presentation/pages/stats/listening_stats_page.dart';
-import '../../presentation/pages/playlist/playlist_detail_page.dart';
 import '../../presentation/pages/library/album_detail_page.dart';
 import '../../presentation/pages/library/artist_detail_page.dart';
+import '../../presentation/pages/library/library_page.dart';
 import '../../presentation/pages/library/smart_playlist_detail_page.dart';
-import '../../data/models/smart_playlist.dart';
+import '../../presentation/pages/playlist/playlist_detail_page.dart';
+import '../../presentation/pages/search/search_page.dart';
+import '../../presentation/pages/settings/backend_health_page.dart';
+import '../../presentation/pages/settings/settings_page.dart';
 import '../../presentation/pages/splash/splash_page.dart';
+import '../../presentation/pages/stats/listening_stats_page.dart';
 import '../../presentation/player/mini_player.dart';
 import '../../presentation/player/queue_preview_page.dart';
 import '../../presentation/widgets/octun_nav_bar.dart';
+import '../diagnostics/crash_reporter.dart';
 
 final router = GoRouter(
   initialLocation: '/splash',
@@ -66,40 +67,43 @@ final router = GoRouter(
   ],
 );
 
-class AppShell extends ConsumerWidget {
+class AppShell extends StatelessWidget {
   const AppShell({super.key, required this.child});
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    ref.listen(nowPlayingProvider.select((s) => s.playbackError), (prev, next) {
-      if (next != null) {
-        ref
-            .read(crashReporterProvider)
-            .recordError(
-              Exception(next),
-              StackTrace.current,
-              reason: 'playback_error',
-            );
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(next),
-            backgroundColor: Theme.of(context).colorScheme.error,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 3),
-          ),
-        );
-      }
-    });
-
-    return Scaffold(
-      body: Stack(
-        children: [
-          child,
-          const Align(alignment: Alignment.bottomCenter, child: MiniPlayer()),
-        ],
+  Widget build(BuildContext context) {
+    return BlocListener<PlayerBloc, PlayerState>(
+      listenWhen:
+          (previous, current) =>
+              previous.playbackError != current.playbackError,
+      listener: (context, player) {
+        final next = player.playbackError;
+        if (next != null) {
+          context.read<CrashReporter>().recordError(
+            Exception(next),
+            StackTrace.current,
+            reason: 'playback_error',
+          );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(next),
+              backgroundColor: Theme.of(context).colorScheme.error,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        }
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            child,
+            const Align(alignment: Alignment.bottomCenter, child: MiniPlayer()),
+          ],
+        ),
+        bottomNavigationBar: const OctunNavBar(),
       ),
-      bottomNavigationBar: const OctunNavBar(),
     );
   }
 }

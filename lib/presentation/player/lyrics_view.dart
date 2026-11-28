@@ -1,144 +1,200 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../core/state/load_state.dart';
 import '../../data/models/lyrics.dart';
 import '../../data/models/song.dart';
-import '../../data/repositories/lyrics_repository.dart';
-import '../../providers/lyrics_provider.dart';
-import '../../providers/now_playing_provider.dart';
-import '../../providers/settings_provider.dart';
+import '../../features/audio/application/player_bloc.dart';
+import '../../features/audio/application/player_event.dart';
+import '../../features/audio/application/player_state.dart';
+import '../../features/lyrics/application/lyrics_bloc.dart';
+import '../../features/lyrics/application/lyrics_event.dart';
+import '../../features/lyrics/application/lyrics_state.dart';
+import '../../features/settings/application/settings_bloc.dart';
+import '../../features/settings/application/settings_event.dart';
+import '../../features/settings/application/settings_state.dart';
 
-class LyricsView extends ConsumerWidget {
+class LyricsView extends StatelessWidget {
   const LyricsView({super.key, required this.song, this.onSyncedLyricTap});
 
   final Song song;
   final ValueChanged<Duration>? onSyncedLyricTap;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(appSettingsProvider);
-    final request = LyricsRequest.fromSong(song);
-
-    if (!settings.lyricsEnabled) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.lyrics_outlined,
-                size: 44,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Lyrics Layer is off',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Turn it on to show synced and plain lyrics in the player.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              FilledButton.tonal(
-                onPressed:
-                    () => ref
-                        .read(appSettingsProvider.notifier)
-                        .toggleLyrics(true),
-                child: const Text('Enable Lyrics'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final lyrics = ref.watch(lyricsProvider(request));
-    return lyrics.when(
-      loading: () => const _LyricsLoading(),
-      error:
-          (error, _) => _LyricsError(
-            message: '$error',
-            onRetry: () async {
-              final repository = await ref.read(
-                lyricsRepositoryProvider.future,
-              );
-              await repository.getLyrics(request, forceRefresh: true);
-              ref.invalidate(lyricsProvider(request));
-              ref.invalidate(lyricsCacheStatsProvider);
-            },
-          ),
-      data: (entry) {
-        if (!entry.hasLyrics) {
-          return _LyricsEmpty(
-            onRetry: () async {
-              final repository = await ref.read(
-                lyricsRepositoryProvider.future,
-              );
-              await repository.getLyrics(request, forceRefresh: true);
-              ref.invalidate(lyricsProvider(request));
-              ref.invalidate(lyricsCacheStatsProvider);
-            },
-          );
-        }
-
-        if (entry.syncedLines.isNotEmpty) {
-          final position = ref.watch(
-            nowPlayingProvider.select((state) => state.position),
-          );
-          final activeIndex = lyricLineIndexForPosition(
-            entry.syncedLines,
-            position,
-          );
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: _SyncedLyricsList(
-                  lines: entry.syncedLines,
-                  activeIndex: activeIndex,
-                  autoScroll: settings.lyricsAutoScroll,
-                  onLineTap: (line) {
-                    final position = Duration(milliseconds: line.startMs);
-                    final override = onSyncedLyricTap;
-                    if (override != null) {
-                      override(position);
-                      return;
-                    }
-                    ref.read(nowPlayingProvider.notifier).seekAndPlay(position);
-                  },
-                ),
-              ),
-              Positioned(
-                bottom: 16,
-                right: 16,
-                child: FloatingActionButton.small(
-                  backgroundColor: settings.lyricsAutoScroll
-                      ? Theme.of(context).colorScheme.primary
-                      : Theme.of(context).colorScheme.surfaceContainerHigh,
-                  foregroundColor: settings.lyricsAutoScroll
-                      ? Theme.of(context).colorScheme.onPrimary
-                      : Theme.of(context).colorScheme.onSurface,
-                  onPressed: () => ref
-                      .read(appSettingsProvider.notifier)
-                      .toggleLyricsAutoScroll(!settings.lyricsAutoScroll),
-                  tooltip: settings.lyricsAutoScroll
-                      ? 'Auto-scroll is On'
-                      : 'Auto-scroll is Off',
-                  child: Icon(
-                    settings.lyricsAutoScroll
-                        ? Icons.unfold_less_rounded
-                        : Icons.unfold_more_rounded,
+  Widget build(BuildContext context) {
+    return BlocBuilder<SettingsBloc, AppSettingsState>(
+      buildWhen:
+          (previous, current) =>
+              previous.lyricsEnabled != current.lyricsEnabled ||
+              previous.lyricsAutoScroll != current.lyricsAutoScroll,
+      builder: (context, settings) {
+        if (!settings.lyricsEnabled) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.lyrics_outlined,
+                    size: 44,
+                    color: Theme.of(context).colorScheme.primary,
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Lyrics Layer is off',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Turn it on to show synced and plain lyrics in the player.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.tonal(
+                    onPressed:
+                        () => context.read<SettingsBloc>().add(
+                          LyricsEnabledChanged(true),
+                        ),
+                    child: const Text('Enable Lyrics'),
+                  ),
+                ],
               ),
-            ],
+            ),
           );
         }
 
-        return _PlainLyricsView(text: entry.lyricsText ?? '');
+        return _LyricsContent(
+          request: LyricsRequest.fromSong(song),
+          autoScroll: settings.lyricsAutoScroll,
+          onSyncedLyricTap: onSyncedLyricTap,
+        );
       },
+    );
+  }
+}
+
+class _LyricsContent extends StatefulWidget {
+  const _LyricsContent({
+    required this.request,
+    required this.autoScroll,
+    this.onSyncedLyricTap,
+  });
+
+  final LyricsRequest request;
+  final bool autoScroll;
+  final ValueChanged<Duration>? onSyncedLyricTap;
+
+  @override
+  State<_LyricsContent> createState() => _LyricsContentState();
+}
+
+class _LyricsContentState extends State<_LyricsContent> {
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LyricsContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.request != widget.request) _load();
+  }
+
+  void _load({bool forceRefresh = false}) {
+    context.read<LyricsBloc>().add(
+      LyricsRequested(widget.request, forceRefresh: forceRefresh),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocSelector<LyricsBloc, LyricsState, LoadState<LyricsEntry>>(
+      selector: (state) => state.entry(widget.request),
+      builder:
+          (context, lyrics) => lyrics.when(
+            loading: () => const _LyricsLoading(),
+            error:
+                (error, _) => _LyricsError(
+                  message: '$error',
+                  onRetry: () async => _load(forceRefresh: true),
+                ),
+            data: (entry) {
+              if (!entry.hasLyrics) {
+                return _LyricsEmpty(
+                  onRetry: () async => _load(forceRefresh: true),
+                );
+              }
+
+              if (entry.syncedLines.isNotEmpty) {
+                return BlocSelector<PlayerBloc, PlayerState, Duration>(
+                  selector: (state) => state.position,
+                  builder: (context, position) {
+                    final activeIndex = lyricLineIndexForPosition(
+                      entry.syncedLines,
+                      position,
+                    );
+                    return Stack(
+                      children: [
+                        Positioned.fill(
+                          child: _SyncedLyricsList(
+                            lines: entry.syncedLines,
+                            activeIndex: activeIndex,
+                            autoScroll: widget.autoScroll,
+                            onLineTap: (line) {
+                              final position = Duration(
+                                milliseconds: line.startMs,
+                              );
+                              final override = widget.onSyncedLyricTap;
+                              if (override != null) {
+                                override(position);
+                                return;
+                              }
+                              context.read<PlayerBloc>().add(
+                                SeekRequested(position, play: true),
+                              );
+                            },
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 16,
+                          right: 16,
+                          child: FloatingActionButton.small(
+                            backgroundColor:
+                                widget.autoScroll
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHigh,
+                            foregroundColor:
+                                widget.autoScroll
+                                    ? Theme.of(context).colorScheme.onPrimary
+                                    : Theme.of(context).colorScheme.onSurface,
+                            onPressed:
+                                () => context.read<SettingsBloc>().add(
+                                  LyricsAutoScrollChanged(!widget.autoScroll),
+                                ),
+                            tooltip:
+                                widget.autoScroll
+                                    ? 'Auto-scroll is On'
+                                    : 'Auto-scroll is Off',
+                            child: Icon(
+                              widget.autoScroll
+                                  ? Icons.unfold_less_rounded
+                                  : Icons.unfold_more_rounded,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              }
+
+              return _PlainLyricsView(text: entry.lyricsText ?? '');
+            },
+          ),
     );
   }
 }

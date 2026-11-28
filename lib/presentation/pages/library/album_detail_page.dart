@@ -1,30 +1,37 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/load_state.dart';
 import '../../../data/models/song.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/song_provider.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_state.dart';
 import '../../widgets/song_tile.dart';
 
-class AlbumDetailPage extends ConsumerWidget {
+class AlbumDetailPage extends StatelessWidget {
   const AlbumDetailPage({super.key, required this.id});
 
   final String id;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final album = Uri.decodeComponent(id);
-    final songsAsync = ref.watch(songsByAlbumProvider(album));
-    return _LibraryDetailScaffold(
-      title: 'Album',
-      name: album,
-      icon: Icons.album_rounded,
-      songsAsync: songsAsync,
+    return BlocSelector<LibraryBloc, LibraryState, LoadState<List<Song>>>(
+      selector: (state) => state.byAlbum(album),
+      builder: (context, songsAsync) {
+        return _LibraryDetailScaffold(
+          title: 'Album',
+          name: album,
+          icon: Icons.album_rounded,
+          songsAsync: songsAsync,
+        );
+      },
     );
   }
 }
 
-class _LibraryDetailScaffold extends ConsumerWidget {
+class _LibraryDetailScaffold extends StatelessWidget {
   const _LibraryDetailScaffold({
     required this.title,
     required this.name,
@@ -35,10 +42,10 @@ class _LibraryDetailScaffold extends ConsumerWidget {
   final String title;
   final String name;
   final IconData icon;
-  final AsyncValue<List<Song>> songsAsync;
+  final LoadState<List<Song>> songsAsync;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: songsAsync.when(
@@ -93,7 +100,9 @@ class _LibraryDetailScaffold extends ConsumerWidget {
                 (song) => SongTile(
                   song: song,
                   onTap: () {
-                    ref.read(nowPlayingProvider.notifier).playSong(song, songs);
+                    context.read<PlayerBloc>().add(
+                      PlaySongRequested(song, songs),
+                    );
                   },
                 ),
               ),

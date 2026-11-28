@@ -37,21 +37,14 @@ Start Command: leave empty
 
 If the deployed URL shows `Welcome to nginx`, the wrong image/template was deployed. Recreate the container using this Dockerfile.
 
-## YouTube bot-check cookies
+## Recommendation model cache
 
-If `/stream` returns a message like `Sign in to confirm you're not a bot`,
-YouTube is challenging the deployed server IP. Export YouTube cookies in
-Netscape `cookies.txt` format, base64-encode the file, and set this SnapDeploy
-environment variable:
+The embedding model downloads on the first recommendation request. The cache
+defaults to `/tmp/fastembed` on Linux. Mount a writable volume and set
+`FASTEMBED_CACHE_DIR` to its path to reuse the model across container restarts.
 
-```txt
-YTDLP_COOKIES_B64=<base64 cookies.txt content>
+```bash
+docker run --rm -p 8000:8000 \
+  -v octune-fastembed:/models \
+  -e FASTEMBED_CACHE_DIR=/models octune-backend
 ```
-
-You can also mount/provide a cookie file path and set:
-
-```txt
-YTDLP_COOKIE_FILE=/path/to/cookies.txt
-```
-
-Do not commit cookie files to the repository.

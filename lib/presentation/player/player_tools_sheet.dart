@@ -1,13 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../providers/effects_provider.dart';
-import '../../providers/now_playing_provider.dart';
-import '../../providers/settings_provider.dart';
-import '../../providers/sleep_timer_provider.dart';
+import '../../core/state/command_result.dart';
+import '../../features/audio/application/player_bloc.dart';
+import '../../features/audio/application/player_event.dart';
+import '../../features/audio/application/player_state.dart';
+import '../../features/settings/application/settings_bloc.dart';
+import '../../features/settings/application/settings_event.dart';
+import '../../features/settings/application/settings_state.dart';
+import '../../features/settings/application/sleep_timer_bloc.dart';
+import '../../features/settings/application/sleep_timer_event.dart';
+import '../../features/settings/application/sleep_timer_state.dart';
 import '../../services/audio/audio_effects.dart';
 
-class PlayerToolsSheet extends ConsumerWidget {
+class PlayerToolsSheet extends StatelessWidget {
   const PlayerToolsSheet({super.key});
 
   static const _speedPresets = [0.75, 1.0, 1.25, 1.5, 2.0];
@@ -19,17 +25,10 @@ class PlayerToolsSheet extends ConsumerWidget {
   ];
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(appSettingsProvider);
-    final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final effects = ref.watch(audioEffectsProvider);
-    final sleepTimer = ref.watch(sleepTimerProvider);
-    final nowPlaying = ref.watch(
-      nowPlayingProvider.select(
-        (state) => (isShuffled: state.isShuffled, repeat: state.repeat),
-      ),
-    );
-    final nowPlayingNotifier = ref.read(nowPlayingProvider.notifier);
+  Widget build(BuildContext context) {
+    final settingsNotifier = context.read<SettingsBloc>();
+    final effects = context.read<PlayerBloc>().effects;
+    final nowPlayingNotifier = context.read<PlayerBloc>();
 
     final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
 
@@ -61,82 +60,114 @@ class PlayerToolsSheet extends ConsumerWidget {
                 ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
-              _ToolSection(
-                title: 'Sleep Timer',
-                trailing:
-                    sleepTimer.isActive
-                        ? Text(_formatDuration(sleepTimer.timeLeft))
-                        : null,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final preset in _timerPresets)
-                      ActionChip(
-                        label: Text(_timerLabel(preset)),
-                        onPressed:
-                            () => ref
-                                .read(sleepTimerProvider.notifier)
-                                .startTimer(preset),
-                      ),
-                    ActionChip(
-                      avatar: const Icon(Icons.close_rounded, size: 18),
-                      label: const Text('Cancel'),
-                      onPressed:
+              BlocSelector<SleepTimerBloc, SleepTimerState, SleepTimerState>(
+                selector: (state) => state,
+                builder:
+                    (context, sleepTimer) => _ToolSection(
+                      title: 'Sleep Timer',
+                      trailing:
                           sleepTimer.isActive
-                              ? ref
-                                  .read(sleepTimerProvider.notifier)
-                                  .cancelTimer
+                              ? Text(_formatDuration(sleepTimer.timeLeft))
                               : null,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final preset in _timerPresets)
+                            ActionChip(
+                              label: Text(_timerLabel(preset)),
+                              onPressed:
+                                  () => context.read<SleepTimerBloc>().add(
+                                    SleepTimerStarted(preset),
+                                  ),
+                            ),
+                          ActionChip(
+                            avatar: const Icon(Icons.close_rounded, size: 18),
+                            label: const Text('Cancel'),
+                            onPressed:
+                                sleepTimer.isActive
+                                    ? () => context.read<SleepTimerBloc>().add(
+                                      SleepTimerCancelled(),
+                                    )
+                                    : null,
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
               ),
-              _ToolSection(
-                title: 'Playback Speed',
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final speed in _speedPresets)
-                      ChoiceChip(
-                        label: Text('${speed.toStringAsFixed(2)}x'),
-                        selected: (settings.playbackSpeed - speed).abs() < 0.01,
-                        onSelected: (_) async {
-                          settingsNotifier.setPlaybackSpeed(speed);
-                          await effects.setSpeed(speed);
-                        },
+              BlocSelector<SettingsBloc, AppSettingsState, double>(
+                selector: (state) => state.playbackSpeed,
+                builder:
+                    (context, playbackSpeed) => _ToolSection(
+                      title: 'Playback Speed',
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final speed in _speedPresets)
+                            ChoiceChip(
+                              label: Text('${speed.toStringAsFixed(2)}x'),
+                              selected: (playbackSpeed - speed).abs() < 0.01,
+                              onSelected: (_) async {
+                                settingsNotifier.add(
+                                  PlaybackSpeedChanged(speed),
+                                );
+                                context.read<PlayerBloc>().add(
+                                  SetPlaybackSpeedRequested(speed),
+                                );
+                              },
+                            ),
+                        ],
                       ),
-                  ],
-                ),
+                    ),
               ),
-              _ToolSection(
-                title: 'Queue Modes',
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: nowPlayingNotifier.toggleShuffle,
-                        icon: Icon(
-                          nowPlaying.isShuffled
-                              ? Icons.shuffle_on_rounded
-                              : Icons.shuffle_rounded,
-                        ),
-                        label: Text(
-                          nowPlaying.isShuffled ? 'Shuffle On' : 'Shuffle',
-                        ),
+              BlocSelector<
+                PlayerBloc,
+                PlayerState,
+                ({bool isShuffled, PlayerRepeatMode repeat})
+              >(
+                selector:
+                    (state) => (
+                      isShuffled: state.isShuffled,
+                      repeat: state.repeat,
+                    ),
+                builder:
+                    (context, nowPlaying) => _ToolSection(
+                      title: 'Queue Modes',
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed:
+                                  () => nowPlayingNotifier.add(
+                                    ToggleShuffleRequested(),
+                                  ),
+                              icon: Icon(
+                                nowPlaying.isShuffled
+                                    ? Icons.shuffle_on_rounded
+                                    : Icons.shuffle_rounded,
+                              ),
+                              label: Text(
+                                nowPlaying.isShuffled
+                                    ? 'Shuffle On'
+                                    : 'Shuffle',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton.tonalIcon(
+                              onPressed:
+                                  () => nowPlayingNotifier.add(
+                                    CycleRepeatRequested(),
+                                  ),
+                              icon: Icon(_repeatIcon(nowPlaying.repeat)),
+                              label: Text(_repeatLabel(nowPlaying.repeat)),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: nowPlayingNotifier.cycleRepeat,
-                        icon: Icon(_repeatIcon(nowPlaying.repeat)),
-                        label: Text(_repeatLabel(nowPlaying.repeat)),
-                      ),
-                    ),
-                  ],
-                ),
               ),
               _ToolSection(
                 title: 'Audio Effects',
@@ -147,9 +178,10 @@ class PlayerToolsSheet extends ConsumerWidget {
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: () async {
-                              settingsNotifier.resetPlaybackEffects();
-                              await effects.setSpeed(1.0);
-                              await effects.setPitch(1.0);
+                              settingsNotifier.add(PlaybackEffectsReset());
+                              context.read<PlayerBloc>().add(
+                                ResetAudioEffectsRequested(),
+                              );
                             },
                             icon: const Icon(Icons.restart_alt_rounded),
                             label: const Text('Reset Speed/Pitch'),
@@ -244,7 +276,9 @@ class _EqualizerPanelState extends State<_EqualizerPanel> {
             Switch(
               value: eq.eqEnabled,
               onChanged: (value) async {
-                await eq.setEqualizerEnabled(value);
+                await context.read<PlayerBloc>().dispatch(
+                  SetEqualizerEnabledRequested(value),
+                );
                 if (mounted) setState(() {});
               },
             ),
@@ -265,12 +299,14 @@ class _EqualizerPanelState extends State<_EqualizerPanel> {
                         selected: isSelected,
                         onSelected: (selected) async {
                           if (selected) {
-                            await eq.setBands(
-                              g60: preset.values[0],
-                              g230: preset.values[1],
-                              g910: preset.values[2],
-                              g4k: preset.values[3],
-                              g14k: preset.values[4],
+                            await context.read<PlayerBloc>().dispatch(
+                              SetEqualizerBandsRequested(
+                                g60: preset.values[0],
+                                g230: preset.values[1],
+                                g910: preset.values[2],
+                                g4k: preset.values[3],
+                                g14k: preset.values[4],
+                              ),
                             );
                             if (mounted) setState(() {});
                           }
@@ -301,7 +337,9 @@ class _EqualizerPanelState extends State<_EqualizerPanel> {
                       divisions: 24,
                       label: '${band.value.toStringAsFixed(1)} dB',
                       onChanged: (val) async {
-                        await eq.setBand(band.index, val);
+                        await context.read<PlayerBloc>().dispatch(
+                          SetEqualizerBandRequested(band.index, val),
+                        );
                         if (mounted) setState(() {});
                       },
                     ),

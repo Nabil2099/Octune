@@ -55,26 +55,6 @@ class PlaylistDetail(BaseModel):
     tracks: list[PlaylistTrack] = []
 
 
-# ── Stream ────────────────────────────────────────────────────────────
-
-class StreamResponse(BaseModel):
-    url: str
-
-
-class PrefetchStreamsRequest(BaseModel):
-    ids: list[str]
-
-
-class PrefetchStreamFailure(BaseModel):
-    id: str
-    error: str
-
-
-class PrefetchStreamsResponse(BaseModel):
-    prefetched: list[str]
-    failed: list[PrefetchStreamFailure] = []
-
-
 # ── Lyrics ────────────────────────────────────────────────────────────
 
 class LyricLine(BaseModel):

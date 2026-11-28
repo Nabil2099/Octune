@@ -1,8 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
+
 import 'api_exception.dart';
-part 'api_client.g.dart';
 
 const _stagingBackendUrl = 'https://api.octune.tech';
 
@@ -272,13 +271,4 @@ class ApiClient {
   void dispose() {
     _dio.close();
   }
-}
-
-// ── Riverpod provider ──────────────────────────────────────────────────
-
-@Riverpod(keepAlive: true)
-ApiClient apiClient(Ref ref) {
-  final client = ApiClient();
-  ref.onDispose(() => client.dispose());
-  return client;
 }

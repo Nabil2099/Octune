@@ -14,9 +14,9 @@ from typing import TypeVar
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 
 from models.schemas import (
     DiscoveryRequest,
@@ -27,23 +27,17 @@ from models.schemas import (
     LyricsResponse,
     MixtapeRequest,
     PlaylistDetail,
-    PrefetchStreamFailure,
-    PrefetchStreamsRequest,
-    PrefetchStreamsResponse,
     RecommendationRequest,
     RecommendationResponse,
     SearchResponse,
-    StreamResponse,
     TrackDetail,
 )
 from services.lyrics_service import get_lyrics
 from services.music_service import get_playlist, get_track, search_songs
 from services.recommendation_service import MODEL_NAME
 from services.recommendation_service import create_discovery, create_mixtape, recommend_music
-from services.stream_service import YouTubeAuthRequiredError, stream_service
 from config import (
     DISCOVERY_TIMEOUT_SECONDS,
-    get_ytdl_options,
     MIXTAPE_TIMEOUT_SECONDS,
     LYRICS_TIMEOUT_SECONDS,
     PLAYLIST_TIMEOUT_SECONDS,
@@ -72,7 +66,7 @@ ALLOWED_THUMBNAIL_HOSTS = {
 
 app = FastAPI(
     title="Octune API",
-    description="Backend API for the Octune music player — search, metadata, and audio streaming powered by YouTube Music.",
+    description="Backend API for the Octune music player — YouTube Music metadata, lyrics, and recommendations.",
     version="1.0.0",
 )
 
@@ -114,10 +108,10 @@ async def health():
 async def health_detail():
     started = time.perf_counter()
     upstream = await _check_upstream()
-    streaming = _check_streaming()
+    streaming = HealthComponent(status="ok", detail="Resolved on the client")
     discovery = _check_discovery()
     status = "ok"
-    if any(component.status == "error" for component in (upstream, streaming, discovery)):
+    if any(component.status == "error" for component in (upstream, discovery)):
         status = "degraded"
     return HealthResponse(
         status=status,
@@ -149,14 +143,6 @@ async def _check_upstream() -> HealthComponent:
             detail=str(exc)[:180],
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
-
-
-def _check_streaming() -> HealthComponent:
-    try:
-        get_ytdl_options()
-        return HealthComponent(status="ok", detail="yt-dlp configured")
-    except Exception as exc:
-        return HealthComponent(status="error", detail=str(exc)[:180])
 
 
 def _check_discovery() -> HealthComponent:
@@ -319,150 +305,6 @@ async def lyrics(
     except Exception as exc:
         logger.exception("Lyrics lookup failed for id=%r title=%r", id, title)
         raise HTTPException(status_code=500, detail="Lyrics lookup failed") from exc
-
-
-# ── Stream ────────────────────────────────────────────────────────────
-
-@app.get(
-    "/stream",
-    response_model=StreamResponse,
-    responses={
-        404: {"model": ErrorResponse},
-        503: {"model": ErrorResponse},
-        500: {"model": ErrorResponse},
-    },
-    tags=["streaming"],
-    summary="Get a direct audio stream URL",
-)
-async def stream(
-    id: str = Query(..., min_length=1, description="YouTube video ID"),
-):
-    """Extracts a playable audio stream URL via yt-dlp."""
-    started = time.perf_counter()
-    try:
-        url = await stream_service.get_stream_url(id)
-        logger.info(
-            "/stream id=%s duration_ms=%d",
-            id,
-            int((time.perf_counter() - started) * 1000),
-        )
-        return StreamResponse(url=url)
-    except YouTubeAuthRequiredError as exc:
-        logger.warning("YouTube auth required for stream id=%r: %s", id, exc)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        logger.warning("Stream extraction failed for id=%r: %s", id, exc)
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Unexpected error extracting stream for id=%r", id)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-
-@app.post(
-    "/prefetch-streams",
-    response_model=PrefetchStreamsResponse,
-    tags=["streaming"],
-    summary="Warm stream URL cache for upcoming YouTube tracks",
-)
-async def prefetch_streams(payload: PrefetchStreamsRequest):
-    ids: list[str] = []
-    for raw_id in payload.ids:
-        video_id = raw_id.strip()
-        if video_id and video_id not in ids:
-            ids.append(video_id)
-        if len(ids) == 8:
-            break
-
-    async def prefetch_one(video_id: str):
-        try:
-            await stream_service.get_stream_url(video_id)
-            return video_id, None
-        except Exception as exc:
-            return video_id, str(exc)[:160]
-
-    started = time.perf_counter()
-    results = await asyncio.gather(*(prefetch_one(video_id) for video_id in ids))
-    prefetched = [video_id for video_id, error in results if error is None]
-    failed = [
-        PrefetchStreamFailure(id=video_id, error=error or "Unknown error")
-        for video_id, error in results
-        if error is not None
-    ]
-    logger.info(
-        "/prefetch-streams ids=%d prefetched=%d failed=%d duration_ms=%d",
-        len(ids),
-        len(prefetched),
-        len(failed),
-        int((time.perf_counter() - started) * 1000),
-    )
-    return PrefetchStreamsResponse(prefetched=prefetched, failed=failed)
-
-
-@app.api_route(
-    "/audio/{video_id}",
-    methods=["GET", "HEAD"],
-    responses={
-        404: {"model": ErrorResponse},
-        416: {"model": ErrorResponse},
-        502: {"model": ErrorResponse},
-    },
-    tags=["streaming"],
-    summary="Proxy an audio stream with range support",
-)
-async def audio(
-    request: Request,
-    video_id: str,
-    range: str | None = Header(None),
-):
-    """Proxies audio through the backend so web playback avoids CDN failures."""
-    started = time.perf_counter()
-    try:
-        upstream, body = await stream_service.open_stream(video_id, range)
-        logger.info(
-            "/audio id=%s status=%s duration_ms=%d",
-            video_id,
-            upstream.status_code,
-            int((time.perf_counter() - started) * 1000),
-        )
-    except RuntimeError as exc:
-        logger.warning("Audio proxy extraction failed for id=%r: %s", video_id, exc)
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Audio proxy failed to open id=%r", video_id)
-        raise HTTPException(status_code=502, detail="Could not open audio stream") from exc
-
-    if upstream.status_code == 416:
-        await stream_service.close_open_stream(upstream)
-        raise HTTPException(status_code=416, detail="Requested range is not satisfiable")
-    if upstream.status_code >= 400:
-        await stream_service.close_open_stream(upstream)
-        raise HTTPException(status_code=502, detail="Audio provider returned an error")
-
-    response_headers = {}
-    for header in (
-        "accept-ranges",
-        "content-length",
-        "content-range",
-        "content-type",
-    ):
-        if header in upstream.headers:
-            response_headers[header] = upstream.headers[header]
-    response_headers["Cache-Control"] = "no-store"
-
-    if request.method == "HEAD":
-        await stream_service.close_open_stream(upstream)
-        return Response(
-            status_code=upstream.status_code,
-            headers=response_headers,
-            media_type=response_headers.get("content-type", "audio/webm"),
-        )
-
-    return StreamingResponse(
-        body,
-        status_code=upstream.status_code,
-        headers=response_headers,
-        media_type=response_headers.get("content-type", "audio/webm"),
-    )
 
 
 # ── Recommendations ──────────────────────────────────────────────────

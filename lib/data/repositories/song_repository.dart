@@ -1,5 +1,4 @@
 import 'package:on_audio_query/on_audio_query.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
@@ -7,8 +6,6 @@ import '../local/database/playlist_entity.dart';
 import '../local/database/song_entity.dart';
 import '../local/media_store/media_store_repo.dart';
 import '../models/song.dart';
-
-part 'song_repository.g.dart';
 
 class SongRepository {
   SongRepository(this._db, this._mediaStoreRepo);
@@ -336,11 +333,4 @@ class SongRepository {
       dateAdded: song.dateAdded ?? DateTime.now().millisecondsSinceEpoch,
     );
   }
-}
-
-@riverpod
-Future<SongRepository> songRepository(Ref ref) async {
-  final db = await AppDatabase.getInstance();
-  final mediaStore = ref.read(mediaStoreRepoProvider);
-  return SongRepository(db, mediaStore);
 }

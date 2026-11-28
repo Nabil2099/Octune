@@ -1,47 +1,57 @@
+import '../../../core/state/command_result.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../../../data/repositories/lyrics_repository.dart';
-import '../../../data/repositories/recent_search_repository.dart';
-import '../../../data/local/media_store/media_store_repo.dart';
 import '../../../data/models/library_permission.dart';
-import '../../../data/repositories/backend_health_repository.dart';
-import '../../../providers/effects_provider.dart';
-import '../../../providers/library_permission_provider.dart';
-import '../../../providers/settings_provider.dart';
-import '../../../providers/smart_downloads_provider.dart';
-import '../../../providers/tidal_shift_settings_provider.dart';
 import '../../../services/cache/youtube_cache_service.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/diagnostics/application/diagnostics_bloc.dart';
+import '../../../features/diagnostics/application/diagnostics_event.dart';
+import '../../../features/downloads/application/smart_downloads_bloc.dart';
+import '../../../features/downloads/application/smart_downloads_event.dart';
+import '../../../features/history/application/history_bloc.dart';
+import '../../../features/lyrics/application/lyrics_bloc.dart';
+import '../../../features/lyrics/application/lyrics_event.dart';
+import '../../../features/settings/application/settings_bloc.dart';
+import '../../../features/settings/application/settings_event.dart';
+import '../../../features/downloads/application/smart_downloads_state.dart';
+import '../../../core/state/load_state.dart';
+import '../../../features/settings/application/settings_state.dart';
+import '../../../features/history/application/history_state.dart';
+import '../../../features/diagnostics/application/diagnostics_state.dart';
+import '../../../features/lyrics/application/lyrics_state.dart';
+import '../../../data/models/backend_health.dart';
+import '../../../data/repositories/lyrics_repository.dart';
+import '../../../features/history/application/history_event.dart';
+import '../../../features/audio/application/player_event.dart';
 
-class SettingsPage extends ConsumerStatefulWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
   @override
-  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+  State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends ConsumerState<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> {
+  @override
+  void initState() {
+    super.initState();
+    context.read<LyricsBloc>().add(const LyricsCacheStatsRequested());
+    context.read<DiagnosticsBloc>().add(const LibraryPermissionChecked());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final settings = ref.watch(appSettingsProvider);
-    final settingsNotifier = ref.read(appSettingsProvider.notifier);
-    final effects = ref.watch(audioEffectsProvider);
-    final cacheStats = ref.watch(youtubeCacheStatsProvider);
-    final lyricsCacheStats = ref.watch(lyricsCacheStatsProvider);
-    final smartDownloads = ref.watch(smartDownloadsProvider);
-    final recentSearches = ref.watch(recentSearchQueriesProvider);
-    final backendHealth = ref.watch(backendHealthProvider);
-    final libraryPermission = ref.watch(libraryPermissionProvider);
-    final tidalShiftSeconds = ref
-        .watch(tidalShiftSettingsProvider)
-        .maybeWhen(
-          data: (seconds) => seconds,
-          orElse: () => defaultTidalShiftSeconds,
-        );
-    final tidalShiftNotifier = ref.read(tidalShiftSettingsProvider.notifier);
+    return BlocBuilder<SettingsBloc, AppSettingsState>(builder: _buildSettings);
+  }
+
+  Widget _buildSettings(BuildContext context, AppSettingsState settings) {
+    final settingsNotifier = context.read<SettingsBloc>();
+    final tidalShiftSeconds = settings.tidalShiftSeconds;
+    final tidalShiftNotifier = context.read<SettingsBloc>();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -58,33 +68,41 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   'V2 polish is focused on reliability, playlists, and Discovery controls.',
                 ),
               ),
-              backendHealth.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Checking backend...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.cloud_off_rounded),
-                      title: const Text('Backend unavailable'),
-                      subtitle: Text('$error'),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => context.push('/backend-health'),
-                    ),
-                data:
-                    (health) => ListTile(
-                      leading: Icon(
-                        health.status == 'ok'
-                            ? Icons.verified_rounded
-                            : Icons.warning_amber_rounded,
-                      ),
-                      title: Text('Backend ${health.status}'),
-                      subtitle: Text(
-                        'API ${health.upstream.status} • Stream ${health.streaming.status} • Discovery ${health.discovery.status}',
-                      ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => context.push('/backend-health'),
+              BlocSelector<
+                DiagnosticsBloc,
+                DiagnosticsState,
+                LoadState<BackendHealth>
+              >(
+                selector: (state) => state.health,
+                builder:
+                    (context, backendHealth) => backendHealth.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Checking backend...'),
+                          ),
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.cloud_off_rounded),
+                            title: const Text('Backend unavailable'),
+                            subtitle: Text('$error'),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/backend-health'),
+                          ),
+                      data:
+                          (health) => ListTile(
+                            leading: Icon(
+                              health.status == 'ok'
+                                  ? Icons.verified_rounded
+                                  : Icons.warning_amber_rounded,
+                            ),
+                            title: Text('Backend ${health.status}'),
+                            subtitle: Text(
+                              'API ${health.upstream.status} • Stream ${health.streaming.status} • Discovery ${health.discovery.status}',
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () => context.push('/backend-health'),
+                          ),
                     ),
               ),
               ListTile(
@@ -111,7 +129,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               SwitchListTile(
                 value: settings.useDynamicColors,
-                onChanged: settingsNotifier.toggleDynamicColors,
+                onChanged:
+                    (value) =>
+                        settingsNotifier.add(DynamicColorsChanged(value)),
                 title: const Text('Artwork Colors'),
                 subtitle: const Text(
                   'Tint only the Now Playing screen from the current track artwork.',
@@ -132,37 +152,39 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => context.push('/stats'),
               ),
-              recentSearches.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Loading search history...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: const Text('Search history unavailable'),
-                      subtitle: Text('$error'),
-                    ),
-                data:
-                    (queries) => _SearchHistorySettings(
-                      queries: queries,
-                      onClear:
-                          queries.isEmpty
-                              ? null
-                              : () async {
-                                await ref
-                                    .read(recentSearchRepositoryProvider)
-                                    .clear();
-                              },
-                      onQuery: (query) {
-                        context.go(
-                          Uri(
-                            path: '/search',
-                            queryParameters: {'q': query},
-                          ).toString(),
-                        );
-                      },
+              BlocSelector<HistoryBloc, HistoryState, LoadState<List<String>>>(
+                selector: (state) => state.recentSearches,
+                builder:
+                    (context, recentSearches) => recentSearches.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Loading search history...'),
+                          ),
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.error_outline_rounded),
+                            title: const Text('Search history unavailable'),
+                            subtitle: Text('$error'),
+                          ),
+                      data:
+                          (queries) => _SearchHistorySettings(
+                            queries: queries,
+                            onClear:
+                                queries.isEmpty
+                                    ? null
+                                    : () => context
+                                        .read<HistoryBloc>()
+                                        .dispatch(RecentSearchesCleared()),
+                            onQuery: (query) {
+                              context.go(
+                                Uri(
+                                  path: '/search',
+                                  queryParameters: {'q': query},
+                                ).toString(),
+                              );
+                            },
+                          ),
                     ),
               ),
             ],
@@ -172,9 +194,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             title: 'Playback',
             trailing: TextButton(
               onPressed: () async {
-                settingsNotifier.resetPlaybackEffects();
-                await effects.setSpeed(1.0);
-                await effects.setPitch(1.0);
+                settingsNotifier.add(PlaybackEffectsReset());
+                context.read<PlayerBloc>().add(ResetAudioEffectsRequested());
               },
               child: const Text('Reset'),
             ),
@@ -185,8 +206,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 min: 0.5,
                 max: 2.0,
                 onChanged: (v) async {
-                  settingsNotifier.setPlaybackSpeed(v);
-                  await effects.setSpeed(v);
+                  settingsNotifier.add(PlaybackSpeedChanged(v));
+                  context.read<PlayerBloc>().add(SetPlaybackSpeedRequested(v));
                 },
               ),
               _SliderTile(
@@ -195,8 +216,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 min: 0.5,
                 max: 2.0,
                 onChanged: (v) async {
-                  settingsNotifier.setPlaybackPitch(v);
-                  await effects.setPitch(v);
+                  settingsNotifier.add(PlaybackPitchChanged(v));
+                  context.read<PlayerBloc>().add(SetPlaybackPitchRequested(v));
                 },
               ),
               const Divider(color: AppColors.borderSubtle, height: 24),
@@ -229,19 +250,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           label: 'Gapless (0s)',
                           seconds: 0,
                           isSelected: tidalShiftSeconds == 0,
-                          onTap: () => tidalShiftNotifier.setSeconds(0),
+                          onTap:
+                              () =>
+                                  tidalShiftNotifier.add(TidalShiftChanged(0)),
                         ),
                         _TransitionMixerButton(
                           label: 'Liquid Blend (2s)',
                           seconds: 2,
                           isSelected: tidalShiftSeconds == 2,
-                          onTap: () => tidalShiftNotifier.setSeconds(2),
+                          onTap:
+                              () =>
+                                  tidalShiftNotifier.add(TidalShiftChanged(2)),
                         ),
                         _TransitionMixerButton(
                           label: 'Deep Sonar (5s)',
                           seconds: 5,
                           isSelected: tidalShiftSeconds == 5,
-                          onTap: () => tidalShiftNotifier.setSeconds(5),
+                          onTap:
+                              () =>
+                                  tidalShiftNotifier.add(TidalShiftChanged(5)),
                         ),
                       ],
                     ),
@@ -257,7 +284,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               SwitchListTile(
                 value: settings.lyricsEnabled,
-                onChanged: settingsNotifier.toggleLyrics,
+                onChanged:
+                    (value) =>
+                        settingsNotifier.add(LyricsEnabledChanged(value)),
                 title: const Text('Enable Lyrics Layer'),
                 subtitle: const Text(
                   'Show synced or plain lyrics in the full player.',
@@ -267,7 +296,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 value: settings.lyricsAutoScroll,
                 onChanged:
                     settings.lyricsEnabled
-                        ? settingsNotifier.toggleLyricsAutoScroll
+                        ? (value) =>
+                            settingsNotifier.add(LyricsAutoScrollChanged(value))
                         : null,
                 title: const Text('Auto-scroll synced lyrics'),
                 subtitle: const Text(
@@ -279,25 +309,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 title: const Text('Provider'),
                 subtitle: Text(settings.lyricsProviderPreference.toUpperCase()),
               ),
-              lyricsCacheStats.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Checking lyrics cache...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: const Text('Lyrics cache unavailable'),
-                      subtitle: Text('$error'),
-                    ),
-                data:
-                    (stats) => ListTile(
-                      leading: const Icon(Icons.lyrics_rounded),
-                      title: Text('${stats.count} cached lyrics entries'),
-                      subtitle: Text(
-                        '${_formatBytes(stats.bytes)} stored locally',
-                      ),
+              BlocSelector<
+                LyricsBloc,
+                LyricsState,
+                LoadState<LyricsCacheStats>
+              >(
+                selector: (state) => state.stats,
+                builder:
+                    (context, lyricsCacheStats) => lyricsCacheStats.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Checking lyrics cache...'),
+                          ),
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.error_outline_rounded),
+                            title: const Text('Lyrics cache unavailable'),
+                            subtitle: Text('$error'),
+                          ),
+                      data:
+                          (stats) => ListTile(
+                            leading: const Icon(Icons.lyrics_rounded),
+                            title: Text('${stats.count} cached lyrics entries'),
+                            subtitle: Text(
+                              '${_formatBytes(stats.bytes)} stored locally',
+                            ),
+                          ),
                     ),
               ),
               ListTile(
@@ -306,49 +344,54 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 subtitle: const Text(
                   'Remove cached lyrics and fetch fresh results next time.',
                 ),
-                onTap: () async {
-                  final repository = await ref.read(
-                    lyricsRepositoryProvider.future,
-                  );
-                  await repository.clearCache();
-                  ref.invalidate(lyricsCacheStatsProvider);
-                },
+                onTap:
+                    () => context.read<LyricsBloc>().add(
+                      const LyricsCacheCleared(),
+                    ),
               ),
             ],
           ),
           _SettingsSection(
             title: 'Offline YouTube Cache',
             children: [
-              cacheStats.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Checking cache...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: const Text('Cache unavailable'),
-                      subtitle: Text('$error'),
-                    ),
-                data:
-                    (stats) => Column(
-                      children: [
-                        const SizedBox(height: 12),
-                        _CacheStorageRing(
-                          bytes: stats.bytes,
-                          maxBytes: stats.maxBytes,
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.offline_pin_rounded),
-                          title: Text(
-                            '${_formatBytes(stats.bytes)} cached • ${stats.count} tracks',
+              BlocSelector<
+                SmartDownloadsBloc,
+                SmartDownloadsState,
+                LoadState<YoutubeCacheStats>
+              >(
+                selector: (state) => state.stats,
+                builder:
+                    (context, cacheStats) => cacheStats.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Checking cache...'),
                           ),
-                          subtitle: Text(
-                            'Limit: ${_formatBytes(stats.maxBytes)}. Cached tracks play without contacting the backend.',
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.error_outline_rounded),
+                            title: const Text('Cache unavailable'),
+                            subtitle: Text('$error'),
                           ),
-                        ),
-                      ],
+                      data:
+                          (stats) => Column(
+                            children: [
+                              const SizedBox(height: 12),
+                              _CacheStorageRing(
+                                bytes: stats.bytes,
+                                maxBytes: stats.maxBytes,
+                              ),
+                              ListTile(
+                                leading: const Icon(Icons.offline_pin_rounded),
+                                title: Text(
+                                  '${_formatBytes(stats.bytes)} cached • ${stats.count} tracks',
+                                ),
+                                subtitle: Text(
+                                  'Limit: ${_formatBytes(stats.maxBytes)}. Cached tracks play without contacting the backend.',
+                                ),
+                              ),
+                            ],
+                          ),
                     ),
               ),
               ListTile(
@@ -381,44 +424,53 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
               ),
-              smartDownloads.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Loading smart download settings...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: const Text('Smart Downloads unavailable'),
-                      subtitle: Text('$error'),
-                    ),
-                data:
-                    (settings) => Column(
-                      children: [
-                        SwitchListTile(
-                          value: settings.cacheFavorites,
-                          onChanged:
-                              ref
-                                  .read(smartDownloadsProvider.notifier)
-                                  .setCacheFavorites,
-                          title: const Text('Auto-cache favorites'),
-                          subtitle: const Text(
-                            'Download YouTube songs when you like them.',
+              BlocSelector<
+                SmartDownloadsBloc,
+                SmartDownloadsState,
+                LoadState<SmartDownloadPreferences>
+              >(
+                selector: (state) => state.preferences,
+                builder:
+                    (context, smartDownloads) => smartDownloads.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Loading smart download settings...'),
                           ),
-                        ),
-                        SwitchListTile(
-                          value: settings.cacheRecentlyPlayed,
-                          onChanged:
-                              ref
-                                  .read(smartDownloadsProvider.notifier)
-                                  .setCacheRecentlyPlayed,
-                          title: const Text('Auto-cache recently played'),
-                          subtitle: Text(
-                            'Keep the latest ${settings.recentLimit} YouTube plays ready offline.',
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.error_outline_rounded),
+                            title: const Text('Smart Downloads unavailable'),
+                            subtitle: Text('$error'),
                           ),
-                        ),
-                      ],
+                      data:
+                          (settings) => Column(
+                            children: [
+                              SwitchListTile(
+                                value: settings.cacheFavorites,
+                                onChanged:
+                                    (value) => context
+                                        .read<SmartDownloadsBloc>()
+                                        .add(AutoCacheFavoritesChanged(value)),
+                                title: const Text('Auto-cache favorites'),
+                                subtitle: const Text(
+                                  'Download YouTube songs when you like them.',
+                                ),
+                              ),
+                              SwitchListTile(
+                                value: settings.cacheRecentlyPlayed,
+                                onChanged:
+                                    (value) =>
+                                        context.read<SmartDownloadsBloc>().add(
+                                          AutoCacheRecentlyPlayedChanged(value),
+                                        ),
+                                title: const Text('Auto-cache recently played'),
+                                subtitle: Text(
+                                  'Keep the latest ${settings.recentLimit} YouTube plays ready offline.',
+                                ),
+                              ),
+                            ],
+                          ),
                     ),
               ),
               ListTile(
@@ -427,22 +479,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 subtitle: const Text(
                   'Remove oldest cached tracks over the limit.',
                 ),
-                onTap: () async {
-                  final service = await ref.read(
-                    youtubeCacheServiceProvider.future,
-                  );
-                  await service.cleanupLru();
-                },
+                onTap:
+                    () => context.read<SmartDownloadsBloc>().add(
+                      CacheCleanupRequested(),
+                    ),
               ),
               ListTile(
                 leading: const Icon(Icons.delete_forever_rounded),
                 title: const Text('Purge all cached YouTube tracks'),
-                onTap: () async {
-                  final service = await ref.read(
-                    youtubeCacheServiceProvider.future,
-                  );
-                  await service.purgeAll();
-                },
+                onTap:
+                    () => context.read<SmartDownloadsBloc>().add(
+                      CachePurgeRequested(),
+                    ),
               ),
             ],
           ),
@@ -450,46 +498,54 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _SettingsSection(
             title: 'Library',
             children: [
-              libraryPermission.when(
-                loading:
-                    () => const ListTile(
-                      leading: CircularProgressIndicator(),
-                      title: Text('Checking library permission...'),
-                    ),
-                error:
-                    (error, _) => ListTile(
-                      leading: const Icon(Icons.error_outline_rounded),
-                      title: const Text('Library permission unavailable'),
-                      subtitle: Text('$error'),
-                    ),
-                data:
-                    (permission) => ListTile(
-                      leading: Icon(
-                        permission.status == LibraryPermissionStatus.granted
-                            ? Icons.folder_open_rounded
-                            : Icons.folder_off_rounded,
-                      ),
-                      title: const Text('Audio files permission'),
-                      subtitle: Text(
-                        permission.status == LibraryPermissionStatus.granted
-                            ? 'Octune can scan local songs on this device.'
-                            : 'Allow audio access to sync local songs.',
-                      ),
-                      trailing:
-                          permission.status == LibraryPermissionStatus.granted
-                              ? null
-                              : TextButton(
-                                onPressed: () async {
-                                  final repo = ref.read(mediaStoreRepoProvider);
-                                  final granted =
-                                      await repo.requestPermission();
-                                  if (!granted) {
-                                    await repo.openSystemSettings();
-                                  }
-                                  ref.invalidate(libraryPermissionProvider);
-                                },
-                                child: const Text('Allow'),
-                              ),
+              BlocSelector<
+                DiagnosticsBloc,
+                DiagnosticsState,
+                LoadState<LibraryPermissionState>
+              >(
+                selector: (state) => state.permission,
+                builder:
+                    (context, libraryPermission) => libraryPermission.when(
+                      loading:
+                          () => const ListTile(
+                            leading: CircularProgressIndicator(),
+                            title: Text('Checking library permission...'),
+                          ),
+                      error:
+                          (error, _) => ListTile(
+                            leading: const Icon(Icons.error_outline_rounded),
+                            title: const Text('Library permission unavailable'),
+                            subtitle: Text('$error'),
+                          ),
+                      data:
+                          (permission) => ListTile(
+                            leading: Icon(
+                              permission.status ==
+                                      LibraryPermissionStatus.granted
+                                  ? Icons.folder_open_rounded
+                                  : Icons.folder_off_rounded,
+                            ),
+                            title: const Text('Audio files permission'),
+                            subtitle: Text(
+                              permission.status ==
+                                      LibraryPermissionStatus.granted
+                                  ? 'Octune can scan local songs on this device.'
+                                  : 'Allow audio access to sync local songs.',
+                            ),
+                            trailing:
+                                permission.status ==
+                                        LibraryPermissionStatus.granted
+                                    ? null
+                                    : TextButton(
+                                      onPressed:
+                                          () => context
+                                              .read<DiagnosticsBloc>()
+                                              .add(
+                                                const LibraryPermissionRequested(),
+                                              ),
+                                      child: const Text('Allow'),
+                                    ),
+                          ),
                     ),
               ),
               const ListTile(
@@ -642,35 +698,41 @@ class _SettingsSection extends StatelessWidget {
   }
 }
 
-class _CacheLimitButton extends ConsumerWidget {
+class _CacheLimitButton extends StatelessWidget {
   const _CacheLimitButton({required this.label, required this.bytes});
 
   final String label;
   final int bytes;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(youtubeCacheStatsProvider);
-    final isSelected = statsAsync.value?.maxBytes == bytes;
+  Widget build(BuildContext context) {
+    return BlocSelector<
+      SmartDownloadsBloc,
+      SmartDownloadsState,
+      LoadState<YoutubeCacheStats>
+    >(
+      selector: (state) => state.stats,
+      builder: (context, statsAsync) {
+        final isSelected = statsAsync.value?.maxBytes == bytes;
 
-    if (isSelected) {
-      return FilledButton(
-        onPressed: () async {
-          final service = await ref.read(youtubeCacheServiceProvider.future);
-          await service.setCacheLimitBytes(bytes);
-          ref.invalidate(youtubeCacheStatsProvider);
-        },
-        child: Text(label),
-      );
-    }
+        if (isSelected) {
+          return FilledButton(
+            onPressed:
+                () => context.read<SmartDownloadsBloc>().add(
+                  CacheLimitChanged(bytes),
+                ),
+            child: Text(label),
+          );
+        }
 
-    return FilledButton.tonal(
-      onPressed: () async {
-        final service = await ref.read(youtubeCacheServiceProvider.future);
-        await service.setCacheLimitBytes(bytes);
-        ref.invalidate(youtubeCacheStatsProvider);
+        return FilledButton.tonal(
+          onPressed:
+              () => context.read<SmartDownloadsBloc>().add(
+                CacheLimitChanged(bytes),
+              ),
+          child: Text(label),
+        );
       },
-      child: Text(label),
     );
   }
 }

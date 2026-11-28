@@ -1,149 +1,182 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/load_state.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/history_repository.dart';
-import '../../../providers/history_provider.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/song_provider.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/history/application/history_bloc.dart';
+import '../../../features/history/application/history_state.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_state.dart';
 import '../../widgets/skeletons.dart';
 import '../../widgets/song_artwork.dart';
 import '../../widgets/song_tile.dart';
 
-class HomePage extends ConsumerWidget {
+class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final songsAsync = ref.watch(localSongsProvider);
-    final recentlyPlayedAsync = ref.watch(recentlyPlayedSongsProvider);
-    final continueListeningAsync = ref.watch(continueListeningSongsProvider);
+  Widget build(BuildContext context) {
+    return BlocSelector<LibraryBloc, LibraryState, LoadState<List<Song>>>(
+      selector: (state) => state.songs,
+      builder: (context, songsAsync) {
+        return BlocBuilder<HistoryBloc, HistoryState>(
+          buildWhen:
+              (previous, current) =>
+                  previous.recent != current.recent ||
+                  previous.continueListening != current.continueListening,
+          builder: (context, history) {
+            final recentlyPlayedAsync = history.recent;
+            final continueListeningAsync = history.continueListening;
 
-    return Scaffold(
-      body: SafeArea(
-        child: songsAsync.when(
-          loading: () => const _HomeLoading(),
-          error:
-              (error, _) => _HomeStateCard(
-                icon: Icons.cloud_off_rounded,
-                title: 'Home is out of tune',
-                message: 'Failed to load your library: $error',
-              ),
-          data: (songs) {
-            final recentlyPlayed = recentlyPlayedAsync.value ?? const <Song>[];
-            final visibleRecentlyPlayed = recentlyPlayed.take(8).toList();
-            final quickPicks = songs.take(8).toList();
-            final continueListening =
-                continueListeningAsync.value ?? const <ContinueListeningItem>[];
-            final heroSong =
-                continueListening.isNotEmpty
-                    ? continueListening.first.song
-                    : visibleRecentlyPlayed.isNotEmpty
-                    ? visibleRecentlyPlayed.first
-                    : quickPicks.isNotEmpty
-                    ? quickPicks.first
-                    : null;
+            return Scaffold(
+              body: SafeArea(
+                child: songsAsync.when(
+                  loading: () => const _HomeLoading(),
+                  error:
+                      (error, _) => _HomeStateCard(
+                        icon: Icons.cloud_off_rounded,
+                        title: 'Home is out of tune',
+                        message: 'Failed to load your library: $error',
+                      ),
+                  data: (songs) {
+                    final recentlyPlayed =
+                        recentlyPlayedAsync.value ?? const <Song>[];
+                    final visibleRecentlyPlayed =
+                        recentlyPlayed.take(8).toList();
+                    final quickPicks = songs.take(8).toList();
+                    final continueListening =
+                        continueListeningAsync.value ??
+                        const <ContinueListeningItem>[];
+                    final heroSong =
+                        continueListening.isNotEmpty
+                            ? continueListening.first.song
+                            : visibleRecentlyPlayed.isNotEmpty
+                            ? visibleRecentlyPlayed.first
+                            : quickPicks.isNotEmpty
+                            ? quickPicks.first
+                            : null;
 
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(0, 14, 0, 132),
-              children: [
-                const _HomeHeader(),
-                const SizedBox(height: 16),
-                _HeroCard(
-                  song: heroSong,
-                  onPlay:
-                      heroSong == null
-                          ? null
-                          : () {
-                            ref
-                                .read(nowPlayingProvider.notifier)
-                                .playSong(heroSong, songs);
-                          },
-                ),
-                const SizedBox(height: 22),
-                _SectionTitle(title: 'Recently Played'),
-                if (visibleRecentlyPlayed.isEmpty)
-                  const _EmptySection(
-                    icon: Icons.history_rounded,
-                    title: 'No plays yet',
-                    message:
-                        'Start listening and your recent tracks surface here.',
-                  )
-                else
-                  ...visibleRecentlyPlayed.map((song) {
-                    return SongTile(
-                      song: song,
-                      onTap: () {
-                        ref
-                            .read(nowPlayingProvider.notifier)
-                            .playSong(song, visibleRecentlyPlayed);
-                      },
-                    );
-                  }),
-                _SectionTitle(title: 'Quick Picks'),
-                if (quickPicks.isEmpty)
-                  const _EmptySection(
-                    icon: Icons.library_music_rounded,
-                    title: 'Your library is quiet',
-                    message: 'Sync local songs to unlock quick picks.',
-                  )
-                else
-                  Builder(
-                    builder: (context) {
-                      final textScale = MediaQuery.maybeTextScalerOf(context)?.scale(1.0) ?? 1.0;
-                      final quickPicksHeight = (190.0 * textScale).clamp(190.0, 240.0);
-                      return SizedBox(
-                        height: quickPicksHeight,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          scrollDirection: Axis.horizontal,
-                          itemBuilder: (context, index) {
-                            final song = quickPicks[index];
-                            return _QuickPickCard(
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(0, 14, 0, 132),
+                      children: [
+                        const _HomeHeader(),
+                        const SizedBox(height: 16),
+                        _HeroCard(
+                          song: heroSong,
+                          onPlay:
+                              heroSong == null
+                                  ? null
+                                  : () {
+                                    context.read<PlayerBloc>().add(
+                                      PlaySongRequested(heroSong, songs),
+                                    );
+                                  },
+                        ),
+                        const SizedBox(height: 22),
+                        _SectionTitle(title: 'Recently Played'),
+                        if (visibleRecentlyPlayed.isEmpty)
+                          const _EmptySection(
+                            icon: Icons.history_rounded,
+                            title: 'No plays yet',
+                            message:
+                                'Start listening and your recent tracks surface here.',
+                          )
+                        else
+                          ...visibleRecentlyPlayed.map((song) {
+                            return SongTile(
                               song: song,
                               onTap: () {
-                                ref
-                                    .read(nowPlayingProvider.notifier)
-                                    .playSong(song, songs);
+                                context.read<PlayerBloc>().add(
+                                  PlaySongRequested(
+                                    song,
+                                    visibleRecentlyPlayed,
+                                  ),
+                                );
                               },
                             );
-                          },
-                          separatorBuilder: (_, _) => const SizedBox(width: 12),
-                          itemCount: quickPicks.length,
-                        ),
-                      );
-                    },
-                  ),
-                _SectionTitle(title: 'Continue Listening'),
-                if (continueListening.isEmpty)
-                  const _EmptySection(
-                    icon: Icons.timelapse_rounded,
-                    title: 'Nothing paused mid-current',
-                    message: 'Partially played tracks will appear here.',
-                  )
-                else
-                  ...continueListening.map((item) {
-                    final queue =
-                        continueListening.map((entry) => entry.song).toList();
-                    return _ContinueListeningCard(
-                      item: item,
-                      onTap: () {
-                        ref
-                            .read(nowPlayingProvider.notifier)
-                            .playSong(
-                              item.song,
-                              queue,
-                              initialPosition: item.position,
+                          }),
+                        _SectionTitle(title: 'Quick Picks'),
+                        if (quickPicks.isEmpty)
+                          const _EmptySection(
+                            icon: Icons.library_music_rounded,
+                            title: 'Your library is quiet',
+                            message: 'Sync local songs to unlock quick picks.',
+                          )
+                        else
+                          Builder(
+                            builder: (context) {
+                              final textScale =
+                                  MediaQuery.maybeTextScalerOf(
+                                    context,
+                                  )?.scale(1.0) ??
+                                  1.0;
+                              final quickPicksHeight = (190.0 * textScale)
+                                  .clamp(190.0, 240.0);
+                              return SizedBox(
+                                height: quickPicksHeight,
+                                child: ListView.separated(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  scrollDirection: Axis.horizontal,
+                                  itemBuilder: (context, index) {
+                                    final song = quickPicks[index];
+                                    return _QuickPickCard(
+                                      song: song,
+                                      onTap: () {
+                                        context.read<PlayerBloc>().add(
+                                          PlaySongRequested(song, songs),
+                                        );
+                                      },
+                                    );
+                                  },
+                                  separatorBuilder:
+                                      (_, _) => const SizedBox(width: 12),
+                                  itemCount: quickPicks.length,
+                                ),
+                              );
+                            },
+                          ),
+                        _SectionTitle(title: 'Continue Listening'),
+                        if (continueListening.isEmpty)
+                          const _EmptySection(
+                            icon: Icons.timelapse_rounded,
+                            title: 'Nothing paused mid-current',
+                            message:
+                                'Partially played tracks will appear here.',
+                          )
+                        else
+                          ...continueListening.map((item) {
+                            final queue =
+                                continueListening
+                                    .map((entry) => entry.song)
+                                    .toList();
+                            return _ContinueListeningCard(
+                              item: item,
+                              onTap: () {
+                                context.read<PlayerBloc>().add(
+                                  PlaySongRequested(
+                                    item.song,
+                                    queue,
+                                    initialPosition: item.position,
+                                  ),
+                                );
+                              },
                             );
-                      },
+                          }),
+                      ],
                     );
-                  }),
-              ],
+                  },
+                ),
+              ),
             );
           },
-        ),
-      ),
+        );
+      },
     );
   }
 }

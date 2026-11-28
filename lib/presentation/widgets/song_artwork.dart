@@ -1,13 +1,13 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/media_url_helper.dart';
 import '../../data/youtube/api_client.dart';
 
-class SongArtwork extends ConsumerStatefulWidget {
+class SongArtwork extends StatefulWidget {
   const SongArtwork({
     super.key,
     this.imageUrl,
@@ -26,10 +26,10 @@ class SongArtwork extends ConsumerStatefulWidget {
   final Color? fallbackColor;
 
   @override
-  ConsumerState<SongArtwork> createState() => _SongArtworkState();
+  State<SongArtwork> createState() => _SongArtworkState();
 }
 
-class _SongArtworkState extends ConsumerState<SongArtwork> {
+class _SongArtworkState extends State<SongArtwork> {
   bool _useProxy = false;
 
   @override
@@ -44,7 +44,7 @@ class _SongArtworkState extends ConsumerState<SongArtwork> {
   Widget build(BuildContext context) {
     final rawUrl = widget.imageUrl;
     final hasImage = rawUrl != null && rawUrl.isNotEmpty;
-    final client = ref.watch(apiClientProvider);
+    final client = context.read<ApiClient>();
     final imageUrl =
         hasImage
             ? (_useProxy

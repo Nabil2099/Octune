@@ -1,4 +1,3 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
@@ -6,8 +5,6 @@ import '../local/database/playlist_entity.dart';
 import '../local/database/song_entity.dart';
 import '../models/playlist.dart';
 import '../models/song.dart';
-
-part 'playlist_repository.g.dart';
 
 class PlaylistWithSongs {
   const PlaylistWithSongs({required this.playlist, required this.songs});
@@ -17,12 +14,13 @@ class PlaylistWithSongs {
 }
 
 class PlaylistRepository {
-  const PlaylistRepository();
+  const PlaylistRepository(this._database);
+
+  final Database _database;
 
   Future<List<Playlist>> getAll() async {
-    final db = await AppDatabase.getInstance();
     final records = await AppDatabase.playlistsStore.find(
-      db,
+      _database,
       finder: Finder(sortOrders: [SortOrder('dateCreated', false)]),
     );
     return records
@@ -32,10 +30,9 @@ class PlaylistRepository {
   }
 
   Stream<List<Playlist>> watchAll() async* {
-    final db = await AppDatabase.getInstance();
     yield* AppDatabase.playlistsStore
         .query(finder: Finder(sortOrders: [SortOrder('dateCreated', false)]))
-        .onSnapshots(db)
+        .onSnapshots(_database)
         .map(
           (records) =>
               records
@@ -49,55 +46,55 @@ class PlaylistRepository {
   }
 
   Future<PlaylistWithSongs?> getById(int id) async {
-    final db = await AppDatabase.getInstance();
-    final raw = await AppDatabase.playlistsStore.record(id).get(db);
+    final raw = await AppDatabase.playlistsStore.record(id).get(_database);
     if (raw == null) return null;
 
     final playlist = PlaylistEntity.fromMap(id, raw);
     final songs = <SongEntity>[];
     for (final songId in playlist.songIds) {
-      final songRaw = await AppDatabase.songsStore.record(songId).get(db);
+      final songRaw = await AppDatabase.songsStore
+          .record(songId)
+          .get(_database);
       if (songRaw != null) {
         songs.add(SongEntity.fromMap(songId, songRaw));
       }
     }
 
-    return PlaylistWithSongs(playlist: _toModel(playlist), songs: songs);
+    return PlaylistWithSongs(
+      playlist: _toModel(playlist),
+      songs: List.unmodifiable(songs),
+    );
   }
 
   Future<int> create(String name) async {
-    final db = await AppDatabase.getInstance();
     final entity = PlaylistEntity(
       id: 0,
       name: name,
       dateCreated: DateTime.now().millisecondsSinceEpoch,
     );
-    return AppDatabase.playlistsStore.add(db, entity.toMap());
+    return AppDatabase.playlistsStore.add(_database, entity.toMap());
   }
 
   Future<void> rename(int id, String name) async {
-    final db = await AppDatabase.getInstance();
     final record = AppDatabase.playlistsStore.record(id);
-    final raw = await record.get(db);
+    final raw = await record.get(_database);
     if (raw == null) return;
 
     final entity = PlaylistEntity.fromMap(id, raw)..name = name;
     if (entity.isSystem) return;
-    await record.put(db, entity.toMap());
+    await record.put(_database, entity.toMap());
   }
 
   Future<void> delete(int id) async {
-    final db = await AppDatabase.getInstance();
-    final raw = await AppDatabase.playlistsStore.record(id).get(db);
+    final raw = await AppDatabase.playlistsStore.record(id).get(_database);
     if (raw == null || PlaylistEntity.fromMap(id, raw).isSystem) return;
-    await AppDatabase.playlistsStore.record(id).delete(db);
+    await AppDatabase.playlistsStore.record(id).delete(_database);
   }
 
   Future<void> addSong(int playlistId, int songId) async {
-    final db = await AppDatabase.getInstance();
-    final song = await AppDatabase.songsStore.record(songId).get(db);
+    final song = await AppDatabase.songsStore.record(songId).get(_database);
     if (song == null) return;
-    await _mutatePlaylist(db, playlistId, (playlist) {
+    await _mutatePlaylist(_database, playlistId, (playlist) {
       if (!playlist.songIds.contains(songId)) {
         playlist.songIds.add(songId);
       }
@@ -109,8 +106,7 @@ class PlaylistRepository {
     Song song, {
     bool allowDuplicate = false,
   }) async {
-    final db = await AppDatabase.getInstance();
-    await db.transaction((txn) async {
+    await _database.transaction((txn) async {
       final playlistRecord = AppDatabase.playlistsStore.record(playlistId);
       final rawPlaylist = await playlistRecord.get(txn);
       if (rawPlaylist == null) return;
@@ -164,15 +160,13 @@ class PlaylistRepository {
   }
 
   Future<void> removeSong(int playlistId, int songId) async {
-    final db = await AppDatabase.getInstance();
-    await _mutatePlaylist(db, playlistId, (playlist) {
+    await _mutatePlaylist(_database, playlistId, (playlist) {
       playlist.songIds.remove(songId);
     });
   }
 
   Future<void> reorderSongs(int playlistId, List<int> orderedSongIds) async {
-    final db = await AppDatabase.getInstance();
-    await _mutatePlaylist(db, playlistId, (playlist) {
+    await _mutatePlaylist(_database, playlistId, (playlist) {
       playlist.songIds = orderedSongIds;
     });
   }
@@ -202,9 +196,4 @@ class PlaylistRepository {
       songIds: entity.songIds,
     );
   }
-}
-
-@riverpod
-PlaylistRepository playlistRepository(Ref ref) {
-  return const PlaylistRepository();
 }

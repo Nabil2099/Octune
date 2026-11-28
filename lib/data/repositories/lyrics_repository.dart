@@ -1,11 +1,8 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
 import '../models/lyrics.dart';
 import '../youtube/api_client.dart';
-
-part 'lyrics_repository.g.dart';
 
 const lyricsFoundTtl = Duration(days: 30);
 const lyricsMissTtl = Duration(days: 7);
@@ -23,11 +20,13 @@ class LyricsRepository {
   final Database _db;
   final ApiClient _apiClient;
   final _store = AppDatabase.lyricsStore;
+  int _cacheRevision = 0;
 
   Future<LyricsEntry> getLyrics(
     LyricsRequest request, {
     bool forceRefresh = false,
   }) async {
+    final revision = _cacheRevision;
     if (!forceRefresh) {
       final cached = await getCached(request);
       if (cached != null && !cached.isStale) return cached;
@@ -41,7 +40,9 @@ class LyricsRepository {
       durationSeconds: request.durationSeconds,
     );
     final entry = _entryFromResponse(request, response);
-    await _store.record(request.cacheKey).put(_db, entry.toMap());
+    if (revision == _cacheRevision) {
+      await _store.record(request.cacheKey).put(_db, entry.toMap());
+    }
     return entry;
   }
 
@@ -51,6 +52,7 @@ class LyricsRepository {
   }
 
   Future<void> clearCache() async {
+    _cacheRevision++;
     await _store.delete(_db);
   }
 
@@ -101,17 +103,4 @@ class LyricsRepository {
       hash: response['etag'] as String? ?? response['hash'] as String?,
     );
   }
-}
-
-@riverpod
-Future<LyricsRepository> lyricsRepository(Ref ref) async {
-  final db = await AppDatabase.getInstance();
-  final apiClient = ref.watch(apiClientProvider);
-  return LyricsRepository(db, apiClient);
-}
-
-@riverpod
-Future<LyricsCacheStats> lyricsCacheStats(Ref ref) async {
-  final repository = await ref.watch(lyricsRepositoryProvider.future);
-  return repository.stats();
 }

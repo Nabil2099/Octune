@@ -1,23 +1,7 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../models/backend_health.dart';
 import '../models/discovery.dart';
 import '../models/song.dart';
 import '../youtube/api_client.dart';
-
-final backendHealthRepositoryProvider = Provider<BackendHealthRepository>((
-  ref,
-) {
-  return BackendHealthRepository(ref.watch(apiClientProvider));
-});
-
-final backendHealthProvider = FutureProvider<BackendHealth>((ref) {
-  return ref.watch(backendHealthRepositoryProvider).checkHealth();
-});
-
-final backendReadinessProvider = FutureProvider<BackendReadiness>((ref) {
-  return ref.watch(backendHealthRepositoryProvider).runReadinessProbe();
-});
 
 class BackendHealthRepository {
   const BackendHealthRepository(this._client);

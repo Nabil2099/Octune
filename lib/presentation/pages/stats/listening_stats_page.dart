@@ -1,59 +1,79 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../data/repositories/history_repository.dart';
-import '../../../providers/listening_stats_provider.dart';
+import '../../../features/history/application/history_bloc.dart';
+import '../../../features/history/application/history_event.dart';
+import '../../../features/history/application/history_state.dart';
 import '../../widgets/song_artwork.dart';
 
-class ListeningStatsPage extends ConsumerWidget {
+class ListeningStatsPage extends StatefulWidget {
   const ListeningStatsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final statsAsync = ref.watch(listeningStatsProvider);
+  State<ListeningStatsPage> createState() => _ListeningStatsPageState();
+}
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Your Octune Recap')),
-      body: statsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error:
-            (error, _) => Center(child: Text('Could not load stats: $error')),
-        data: (stats) {
-          if (stats.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Start listening and your recap will appear here.'),
-              ),
-            );
-          }
+class _ListeningStatsPageState extends State<ListeningStatsPage> {
+  @override
+  void initState() {
+    super.initState();
+    context.read<HistoryBloc>().add(const ListeningStatsRequested());
+  }
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 132),
-            children: [
-              _SummaryGrid(stats: stats),
-              const SizedBox(height: 12),
-              _SourceSplitCard(split: stats.sourceSplit),
-              const SizedBox(height: 12),
-              _StatsSection(
-                title: 'Top Songs',
-                children:
-                    stats.topSongs
-                        .map((stat) => _SongStatTile(stat: stat))
-                        .toList(),
-              ),
-              const SizedBox(height: 12),
-              _StatsSection(
-                title: 'Top Artists',
-                children:
-                    stats.topArtists
-                        .map((stat) => _ArtistStatTile(stat: stat))
-                        .toList(),
-              ),
-            ],
-          );
-        },
-      ),
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<HistoryBloc, HistoryState>(
+      buildWhen: (previous, current) => previous.stats != current.stats,
+      builder: (context, state) {
+        final statsAsync = state.stats;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Your Octune Recap')),
+          body: statsAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error:
+                (error, _) =>
+                    Center(child: Text('Could not load stats: $error')),
+            data: (stats) {
+              if (stats.isEmpty) {
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Start listening and your recap will appear here.',
+                    ),
+                  ),
+                );
+              }
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 132),
+                children: [
+                  _SummaryGrid(stats: stats),
+                  const SizedBox(height: 12),
+                  _SourceSplitCard(split: stats.sourceSplit),
+                  const SizedBox(height: 12),
+                  _StatsSection(
+                    title: 'Top Songs',
+                    children:
+                        stats.topSongs
+                            .map((stat) => _SongStatTile(stat: stat))
+                            .toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  _StatsSection(
+                    title: 'Top Artists',
+                    children:
+                        stats.topArtists
+                            .map((stat) => _ArtistStatTile(stat: stat))
+                            .toList(),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

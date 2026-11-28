@@ -1,27 +1,31 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../providers/queue_provider.dart';
+import '../../features/audio/application/player_bloc.dart';
+import '../../features/audio/application/player_state.dart';
 import 'queue_panel.dart';
 
-class QueuePreviewPage extends ConsumerWidget {
+class QueuePreviewPage extends StatelessWidget {
   const QueuePreviewPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(queueItemsProvider);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Queue')),
-      body:
-          items.isEmpty
-              ? const _EmptyQueuePreview()
-              : const SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 10, 16, 18),
-                  child: QueuePanel(expanded: true),
-                ),
-              ),
+  Widget build(BuildContext context) {
+    return BlocSelector<PlayerBloc, PlayerState, bool>(
+      selector: (state) => state.queue.playQueue.isEmpty,
+      builder: (context, isEmpty) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Queue')),
+          body:
+              isEmpty
+                  ? const _EmptyQueuePreview()
+                  : const SafeArea(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, 10, 16, 18),
+                      child: QueuePanel(expanded: true),
+                    ),
+                  ),
+        );
+      },
     );
   }
 }

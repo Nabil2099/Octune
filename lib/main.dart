@@ -1,31 +1,35 @@
 import 'dart:async';
 
+import 'package:device_preview/device_preview.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:device_preview/device_preview.dart';
+
 import 'app.dart';
+import 'app_dependencies.dart';
 import 'core/diagnostics/crash_reporter.dart';
+import 'data/local/database/app_database.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
   const crashReporter = CrashReporter(
     dsn: String.fromEnvironment('OCTUNE_CRASH_DSN'),
   );
-  FlutterError.onError = (details) {
-    FlutterError.presentError(details);
-    crashReporter.recordFlutterError(details);
-  };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    crashReporter.recordError(error, stack, fatal: true);
-    return false;
-  };
-
   runZonedGuarded(
-    () {
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      FlutterError.onError = (details) {
+        FlutterError.presentError(details);
+        crashReporter.recordFlutterError(details);
+      };
+      PlatformDispatcher.instance.onError = (error, stack) {
+        crashReporter.recordError(error, stack, fatal: true);
+        return false;
+      };
+
+      final database = await AppDatabase.getInstance();
       runApp(
-        ProviderScope(
-          overrides: [crashReporterProvider.overrideWithValue(crashReporter)],
+        AppDependencies(
+          database: database,
+          crashReporter: crashReporter,
           child: DevicePreview(
             enabled: kDebugMode && kIsWeb,
             builder: (context) => const OctuneApp(),

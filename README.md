@@ -1,20 +1,20 @@
 # Octune
 
-Octune is a deep-water themed music player built with Flutter. It combines a local device music library with YouTube Music search and streaming through a small FastAPI backend.
+Octune is a deep-water themed music player built with Flutter. It combines a local device music library with YouTube Music search through FastAPI and on-device audio streaming.
 
 The app includes a dark visual style, mini and full-screen player controls, synced/plain lyrics, queue management, favorites, playlists, sleep timer options, playback speed and pitch controls, equalizer support, dynamic Now Playing colors from album artwork, and a local library organized by songs, albums, artists, favorites, and playlists.
 
 ## Tech Stack
 
 - Flutter 3.29+ and Dart 3.7+
-- Riverpod for state management and generated providers
+- Flutter BLoC and Equatable for feature state management
 - GoRouter for navigation
-- just_audio, audio_service, and just_audio_background for playback
+- just_audio and audio_service for playback
 - Sembast for cross-platform local persistence
 - FastEmbed with `sentence-transformers/all-MiniLM-L6-v2` for backend ML recommendations
 - on_audio_query for reading local audio files
-- FastAPI backend for YouTube Music search, metadata, and stream URL extraction
-- ytmusicapi, yt-dlp, and LRCLIB for YouTube Music integration and lyrics lookup
+- FastAPI backend for search, metadata, lyrics, and recommendations
+- ytmusicapi, youtube_explode_dart, and LRCLIB for metadata, on-device streaming, and lyrics lookup
 
 ## Project Structure
 
@@ -23,13 +23,13 @@ lib/
   core/                 App routing, theme, utilities
   data/                 Models, local database, repositories, YouTube API client
   presentation/         Pages, player UI, and reusable widgets
-  providers/            Riverpod providers and app state
+  features/             Feature BLoCs, events, states, and domain logic
   services/             Audio services
 
 backend/
   main.py               FastAPI app
   models/               API response schemas
-  services/             YouTube Music and stream extraction services
+  services/             YouTube Music, lyrics, and recommendation services
 ```
 
 ## Requirements
@@ -48,12 +48,6 @@ Install Flutter dependencies:
 
 ```bash
 flutter pub get
-```
-
-Generate Riverpod files when needed:
-
-```bash
-dart run build_runner build --delete-conflicting-outputs
 ```
 
 Install backend dependencies:
@@ -125,6 +119,11 @@ If the phone is not connected through ADB and you want to use a local backend, p
 ```bash
 flutter run --dart-define=OCTUNE_API_URL=http://YOUR_LAN_IP:8000
 ```
+
+The app resolves YouTube audio when playback or a download starts. It uses a
+public Invidious API if native extraction fails. Set
+`--dart-define=OCTUNE_INVIDIOUS_URL=https://your-invidious-instance` to use
+another instance.
 
 ## Staging API
 

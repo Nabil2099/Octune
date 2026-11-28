@@ -1,7 +1,9 @@
+import 'package:equatable/equatable.dart';
+
 import '../enums/repeat_mode.dart';
 import 'octune_track.dart';
 
-class OctuneQueueState {
+final class OctuneQueueState extends Equatable {
   const OctuneQueueState({
     this.originalQueue = const [],
     this.playQueue = const [],
@@ -33,6 +35,21 @@ class OctuneQueueState {
     if (currentIndex < 0 || currentIndex >= playQueue.length) return null;
     return playQueue[currentIndex];
   }
+
+  @override
+  List<Object?> get props => [
+    originalQueue,
+    playQueue,
+    currentIndex,
+    shuffleEnabled,
+    repeatMode,
+    isPlaying,
+    isLoading,
+    position,
+    bufferedPosition,
+    duration,
+    error,
+  ];
 
   OctuneQueueState copyWith({
     List<OctuneTrack>? originalQueue,

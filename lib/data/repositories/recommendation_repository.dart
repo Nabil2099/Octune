@@ -1,11 +1,7 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
-
 import '../../services/ml/recommendation_engine.dart';
 import '../local/database/mixtape_feedback_entity.dart';
 import '../models/song.dart';
 import '../youtube/api_client.dart';
-
-part 'recommendation_repository.g.dart';
 
 class RecommendationRepository {
   const RecommendationRepository(this._client);
@@ -111,9 +107,4 @@ class RecommendationRepository {
       playCount: json['play_count'] as int? ?? 0,
     );
   }
-}
-
-@riverpod
-RecommendationRepository recommendationRepository(Ref ref) {
-  return RecommendationRepository(ref.watch(apiClientProvider));
 }

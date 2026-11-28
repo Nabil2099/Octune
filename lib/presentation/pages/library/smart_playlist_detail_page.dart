@@ -1,124 +1,132 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/command_result.dart';
+import '../../../core/state/load_state.dart';
 import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
-import '../../../data/repositories/playlist_playback_state_repository.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/smart_playlist_provider.dart';
-import '../../../services/cache/youtube_cache_service.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/downloads/application/smart_downloads_bloc.dart';
+import '../../../features/downloads/application/smart_downloads_event.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_state.dart';
 import '../../widgets/song_tile.dart';
 
-class SmartPlaylistDetailPage extends ConsumerStatefulWidget {
+class SmartPlaylistDetailPage extends StatefulWidget {
   const SmartPlaylistDetailPage({super.key, required this.type});
 
   final SmartPlaylistType type;
 
   @override
-  ConsumerState<SmartPlaylistDetailPage> createState() =>
+  State<SmartPlaylistDetailPage> createState() =>
       _SmartPlaylistDetailPageState();
 }
 
-class _SmartPlaylistDetailPageState
-    extends ConsumerState<SmartPlaylistDetailPage> {
+class _SmartPlaylistDetailPageState extends State<SmartPlaylistDetailPage> {
   SongSortMode _sortMode = SongSortMode.title;
   final _selected = <String>{};
   bool _bulkMode = false;
 
   @override
   Widget build(BuildContext context) {
-    final playlistAsync = ref.watch(smartPlaylistProvider(widget.type));
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.type.title),
-        actions: [
-          IconButton(
-            tooltip: _bulkMode ? 'Done' : 'Bulk edit',
-            onPressed: () {
-              setState(() {
-                _bulkMode = !_bulkMode;
-                if (!_bulkMode) _selected.clear();
-              });
-            },
-            icon: Icon(
-              _bulkMode ? Icons.check_rounded : Icons.checklist_rounded,
-            ),
-          ),
-          PopupMenuButton<SongSortMode>(
-            tooltip: 'Sort songs',
-            onSelected: (mode) => setState(() => _sortMode = mode),
-            itemBuilder:
-                (context) =>
-                    SongSortMode.values
-                        .map(
-                          (mode) => PopupMenuItem(
-                            value: mode,
-                            child: Text(mode.label),
-                          ),
-                        )
-                        .toList(),
-          ),
-        ],
-      ),
-      bottomNavigationBar:
-          _bulkMode && _selected.isNotEmpty
-              ? _BulkBar(
-                selectedCount: _selected.length,
-                onDownload: () => _downloadSelected(playlistAsync.value),
-                onPlayNext: () => _playSelectedNext(playlistAsync.value),
-                onClear: () => setState(_selected.clear),
-              )
-              : null,
-      body: playlistAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error:
-            (error, _) =>
-                Center(child: Text('Failed to load smart playlist: $error')),
-        data: (playlist) {
-          final songs = sortSongs(playlist.songs, _sortMode);
-          if (songs.isEmpty) {
-            return _EmptySmartPlaylist(type: widget.type);
-          }
-
-          return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 120),
-            itemCount: songs.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return _SmartHeader(
-                  playlist: playlist,
-                  songs: songs,
-                  onPlayAll: () => _playAll(songs),
-                  onShuffle: () => _playAll(songs, shuffle: true),
-                );
-              }
-              final song = songs[index - 1];
-              final key = songIdentity(song);
-              return SongTile(
-                song: song,
-                onTap:
-                    _bulkMode
-                        ? () => _toggleSelected(key)
-                        : () => _playFromSmartPlaylist(song, songs),
-                onLongPress: () {
+    return BlocSelector<LibraryBloc, LibraryState, LoadState<SmartPlaylist>>(
+      selector: (state) => state.smartPlaylist(widget.type),
+      builder: (context, playlistAsync) {
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(widget.type.title),
+            actions: [
+              IconButton(
+                tooltip: _bulkMode ? 'Done' : 'Bulk edit',
+                onPressed: () {
                   setState(() {
-                    _bulkMode = true;
-                    _selected.add(key);
+                    _bulkMode = !_bulkMode;
+                    if (!_bulkMode) _selected.clear();
                   });
                 },
-                trailing:
-                    _bulkMode
-                        ? Checkbox(
-                          value: _selected.contains(key),
-                          onChanged: (_) => _toggleSelected(key),
-                        )
-                        : null,
+                icon: Icon(
+                  _bulkMode ? Icons.check_rounded : Icons.checklist_rounded,
+                ),
+              ),
+              PopupMenuButton<SongSortMode>(
+                tooltip: 'Sort songs',
+                onSelected: (mode) => setState(() => _sortMode = mode),
+                itemBuilder:
+                    (context) =>
+                        SongSortMode.values
+                            .map(
+                              (mode) => PopupMenuItem(
+                                value: mode,
+                                child: Text(mode.label),
+                              ),
+                            )
+                            .toList(),
+              ),
+            ],
+          ),
+          bottomNavigationBar:
+              _bulkMode && _selected.isNotEmpty
+                  ? _BulkBar(
+                    selectedCount: _selected.length,
+                    onDownload: () => _downloadSelected(playlistAsync.value),
+                    onPlayNext: () => _playSelectedNext(playlistAsync.value),
+                    onClear: () => setState(_selected.clear),
+                  )
+                  : null,
+          body: playlistAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error:
+                (error, _) => Center(
+                  child: Text('Failed to load smart playlist: $error'),
+                ),
+            data: (playlist) {
+              final songs = sortSongs(playlist.songs, _sortMode);
+              if (songs.isEmpty) {
+                return _EmptySmartPlaylist(type: widget.type);
+              }
+
+              return ListView.builder(
+                padding: const EdgeInsets.only(bottom: 120),
+                itemCount: songs.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return _SmartHeader(
+                      playlist: playlist,
+                      songs: songs,
+                      onPlayAll: () => _playAll(songs),
+                      onShuffle: () => _playAll(songs, shuffle: true),
+                    );
+                  }
+                  final song = songs[index - 1];
+                  final key = songIdentity(song);
+                  return SongTile(
+                    song: song,
+                    onTap:
+                        _bulkMode
+                            ? () => _toggleSelected(key)
+                            : () => _playFromSmartPlaylist(song, songs),
+                    onLongPress: () {
+                      setState(() {
+                        _bulkMode = true;
+                        _selected.add(key);
+                      });
+                    },
+                    trailing:
+                        _bulkMode
+                            ? Checkbox(
+                              value: _selected.contains(key),
+                              onChanged: (_) => _toggleSelected(key),
+                            )
+                            : null,
+                  );
+                },
               );
             },
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -136,10 +144,9 @@ class _SmartPlaylistDetailPageState
   }
 
   Future<void> _playFromSmartPlaylist(Song song, List<Song> queue) async {
-    await ref
-        .read(playlistPlaybackStateRepositoryProvider)
-        .save(surfaceId: 'smart:${widget.type.id}', song: song);
-    await ref.read(nowPlayingProvider.notifier).playSong(song, queue);
+    await context.read<PlayerBloc>().dispatch(
+      PlaySongRequested(song, queue, surfaceId: 'smart:${widget.type.id}'),
+    );
   }
 
   Future<void> _downloadSelected(SmartPlaylist? playlist) async {
@@ -150,8 +157,10 @@ class _SmartPlaylistDetailPageState
             .where((song) => song.isYoutube)
             .toList();
     if (songs.isEmpty) return;
-    final service = await ref.read(youtubeCacheServiceProvider.future);
-    await service.queueDownloads(songs, sourceName: widget.type.title);
+    final downloads = context.read<SmartDownloadsBloc>();
+    await downloads.dispatch(
+      DownloadSongsRequested(songs, sourceName: widget.type.title),
+    );
   }
 
   Future<void> _playSelectedNext(SmartPlaylist? playlist) async {
@@ -161,7 +170,9 @@ class _SmartPlaylistDetailPageState
             .where((song) => _selected.contains(songIdentity(song)))
             .toList();
     if (songs.isEmpty) return;
-    await ref.read(nowPlayingProvider.notifier).playSong(songs.first, songs);
+    await context.read<PlayerBloc>().dispatch(
+      PlaySongRequested(songs.first, songs),
+    );
   }
 }
 

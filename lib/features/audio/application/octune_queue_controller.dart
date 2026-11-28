@@ -2,88 +2,67 @@ import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../data/models/song.dart';
-import '../../../../providers/tidal_shift_settings_provider.dart';
-import '../../../../providers/youtube_provider.dart';
-import '../../../../services/cache/youtube_cache_service.dart';
-import '../infrastructure/just_audio_engine.dart';
+import '../../../data/models/song.dart';
+import '../../../services/cache/youtube_cache_service.dart';
 import '../domain/entities/octune_queue_state.dart';
 import '../domain/entities/octune_track.dart';
 import '../domain/enums/repeat_mode.dart';
+import '../infrastructure/just_audio_engine.dart';
+import '../infrastructure/youtube_stream_resolver.dart';
 import 'octune_queue_ordering.dart';
 import 'queue_merge_result.dart';
 
-final mediaKitAudioEngineProvider = Provider<JustAudioEngine>((ref) {
-  final engine = JustAudioEngine();
-  ref.onDispose(() {
-    unawaited(engine.dispose());
-  });
-  return engine;
-});
+class OctuneQueueController {
+  OctuneQueueController(
+    this.engine,
+    this._cache,
+    this._resolver,
+    this._fadeSeconds,
+  );
 
-final octuneQueueControllerProvider =
-    NotifierProvider<OctuneQueueController, OctuneQueueState>(
-      OctuneQueueController.new,
-    );
-
-class OctuneQueueController extends Notifier<OctuneQueueState> {
-  final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final JustAudioEngine engine;
+  final YoutubeCacheService _cache;
+  final YoutubeStreamResolver _resolver;
+  final int Function() _fadeSeconds;
+  final _changes = StreamController<OctuneQueueState>.broadcast();
+  OctuneQueueState _state = const OctuneQueueState();
   Future<void> _mutationTail = Future<void>.value();
-  Future<void>? _sessionReady;
+  late final Future<void> _sessionReady = _configureAudioSession();
   int _generation = 0;
 
-  @override
-  OctuneQueueState build() {
-    final engine = ref.watch(mediaKitAudioEngineProvider);
-    _sessionReady ??= _configureAudioSession();
-    unawaited(ref.read(tidalShiftSettingsProvider.future));
+  Stream<OctuneQueueState> get changes => _changes.stream;
+  OctuneQueueState get state => _state;
+  set state(OctuneQueueState value) {
+    _state = value;
+    if (!_changes.isClosed) _changes.add(value);
+  }
 
-    _subscriptions.add(
-      engine.positionStream.listen((position) {
-        state = state.copyWith(position: position);
-      }),
-    );
-    _subscriptions.add(
-      engine.bufferedPositionStream.listen((position) {
-        state = state.copyWith(bufferedPosition: position);
-      }),
-    );
-    _subscriptions.add(
-      engine.durationStream.listen((duration) {
-        final trackDuration = state.currentTrack?.duration;
-        state = state.copyWith(
-          duration: duration > Duration.zero ? duration : trackDuration,
-        );
-      }),
-    );
-    _subscriptions.add(
-      engine.playingStream.listen((playing) {
-        state = state.copyWith(isPlaying: playing);
-      }),
-    );
-    _subscriptions.add(
-      engine.completedStream.listen((completed) {
-        if (completed) unawaited(next(fromCompletion: true));
-      }),
-    );
-    _subscriptions.add(
-      engine.errorStream.listen((error) {
-        if (error.isNotEmpty) {
-          state = state.copyWith(error: error, isLoading: false);
-        }
-      }),
-    );
+  void updatePosition(Duration position) =>
+      state = state.copyWith(position: position);
 
-    ref.onDispose(() async {
-      for (final subscription in _subscriptions) {
-        await subscription.cancel();
-      }
-      _subscriptions.clear();
-    });
+  void updateBufferedPosition(Duration position) =>
+      state = state.copyWith(bufferedPosition: position);
 
-    return const OctuneQueueState();
+  void updateDuration(Duration duration) =>
+      state = state.copyWith(
+        duration:
+            duration > Duration.zero ? duration : state.currentTrack?.duration,
+      );
+
+  void updatePlaying(bool playing) =>
+      state = state.copyWith(isPlaying: playing);
+
+  void updateError(String error) {
+    if (error.isNotEmpty) {
+      state = state.copyWith(error: error, isLoading: false);
+    }
+  }
+
+  Future<void> close() async {
+    await _mutationTail;
+    await engine.dispose();
+    await _changes.close();
   }
 
   int get currentIndex => state.currentIndex;
@@ -106,7 +85,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
         isLoading: safeIndex != -1,
       );
       if (safeIndex == -1) {
-        await ref.read(mediaKitAudioEngineProvider).stop();
+        await engine.stop();
         return;
       }
       await _openCurrent(
@@ -157,24 +136,25 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
 
   Future<void> play() async {
     if (state.currentTrack == null) return;
-    try {
-      await ref.read(mediaKitAudioEngineProvider).play();
-    } catch (error) {
-      state = state.copyWith(error: '$error', isLoading: false);
-    }
+    // just_audio completes play() when playback ends or is paused.
+    unawaited(
+      engine.play().catchError((Object error) {
+        updateError('$error');
+      }),
+    );
   }
 
   Future<void> pause() async {
-    await ref.read(mediaKitAudioEngineProvider).pause();
+    await engine.pause();
   }
 
   Future<void> stop() async {
-    await ref.read(mediaKitAudioEngineProvider).stop();
+    await engine.stop();
     state = state.copyWith(isPlaying: false, isLoading: false);
   }
 
   Future<void> seek(Duration position) async {
-    await ref.read(mediaKitAudioEngineProvider).seek(position);
+    await engine.seek(position);
     state = state.copyWith(position: position);
   }
 
@@ -208,7 +188,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
         return;
       }
 
-      await ref.read(mediaKitAudioEngineProvider).pause();
+      await engine.pause();
       state = state.copyWith(isPlaying: false, isLoading: false);
     });
   }
@@ -306,7 +286,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
   Future<void> clearQueue() {
     return _runMutation(() async {
       _generation++;
-      await ref.read(mediaKitAudioEngineProvider).stop();
+      await engine.stop();
       state = const OctuneQueueState();
     });
   }
@@ -368,7 +348,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
 
       if (updated.isEmpty) {
         _generation++;
-        await ref.read(mediaKitAudioEngineProvider).stop();
+        await engine.stop();
         state = const OctuneQueueState();
         return;
       }
@@ -405,15 +385,15 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
   Future<void> skipToIndex(int index) => playAt(index);
 
   Future<void> setSpeed(double value) {
-    return ref.read(mediaKitAudioEngineProvider).setRate(value);
+    return engine.setRate(value);
   }
 
   Future<void> setPitch(double value) {
-    return ref.read(mediaKitAudioEngineProvider).setPitch(value);
+    return engine.setPitch(value);
   }
 
   Future<void> setAudioFilter(String filter) {
-    return ref.read(mediaKitAudioEngineProvider).setAudioFilter(filter);
+    return engine.setAudioFilter(filter);
   }
 
   Future<QueueMergeResult> _insertSong(Song song, int index) {
@@ -475,12 +455,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
     if (current == null) return;
 
     try {
-      final fadeSeconds = ref
-          .read(tidalShiftSettingsProvider)
-          .maybeWhen(
-            data: (seconds) => seconds,
-            orElse: () => defaultTidalShiftSeconds,
-          );
+      final fadeSeconds = _fadeSeconds();
       final fadeDuration = Duration(milliseconds: (fadeSeconds * 1000) ~/ 2);
 
       if (fadeDuration > Duration.zero) {
@@ -489,11 +464,11 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
 
       final resolved = await _resolvePlayable(current);
       if (generation != _generation) return;
-      _replaceCurrentTrack(resolved);
-      await ref
-          .read(mediaKitAudioEngineProvider)
-          .openTrack(resolved, initialPosition: initialPosition);
+      await engine.openTrack(resolved, initialPosition: initialPosition);
       if (generation != _generation) return;
+      if (resolved.isLocal || resolved.cachedAudioPath != null) {
+        _replaceCurrentTrack(resolved);
+      }
       state = state.copyWith(
         isLoading: false,
         isPlaying: true,
@@ -507,10 +482,8 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
       if (fadeDuration > Duration.zero) {
         await _runTidalShiftFade(0.0, 1.0, fadeDuration);
       } else {
-        await ref.read(mediaKitAudioEngineProvider).setVolume(1.0);
+        await engine.setVolume(1.0);
       }
-
-      _prefetchUpcoming();
     } catch (error) {
       if (generation != _generation) return;
       _debugLog('openCurrent fail id=${current.id} error=$error');
@@ -519,7 +492,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
         isLoading: false,
         isPlaying: false,
       );
-      await ref.read(mediaKitAudioEngineProvider).setVolume(1.0);
+      await engine.setVolume(1.0);
       rethrow;
     }
   }
@@ -529,7 +502,6 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
     double end,
     Duration duration,
   ) async {
-    final engine = ref.read(mediaKitAudioEngineProvider);
     final steps = 15;
     final stepDuration = duration ~/ steps;
     for (int i = 0; i <= steps; i++) {
@@ -557,8 +529,7 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
       );
     }
 
-    final cache = await ref.read(youtubeCacheServiceProvider.future);
-    final cachedPath = await cache.cachedPathForVideo(videoId);
+    final cachedPath = await _cache.cachedPathForVideo(videoId);
     if (cachedPath != null) {
       return track.copyWith(
         audioUrl: Uri.file(cachedPath).toString(),
@@ -568,8 +539,8 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
       );
     }
 
-    final url = await ref.read(ytStreamRepoProvider).resolveStreamUrl(videoId);
-    return track.copyWith(audioUrl: url);
+    final stream = await _resolver.resolve(videoId);
+    return track.copyWith(audioUrl: stream.uri.toString());
   }
 
   void _replaceCurrentTrack(OctuneTrack resolved) {
@@ -587,21 +558,6 @@ class OctuneQueueController extends Notifier<OctuneQueueState> {
       playQueue: List.unmodifiable(playQueue),
       originalQueue: List.unmodifiable(originalQueue),
     );
-  }
-
-  void _prefetchUpcoming() {
-    final start = state.currentIndex + 1;
-    if (start <= 0 || start >= state.playQueue.length) return;
-    final ids =
-        state.playQueue
-            .skip(start)
-            .where((track) => track.isYoutube)
-            .map((track) => track.youtubeId ?? track.id)
-            .take(2)
-            .toList();
-    if (ids.isNotEmpty) {
-      unawaited(ref.read(ytStreamRepoProvider).prefetchStreamUrls(ids));
-    }
   }
 
   Future<void> _configureAudioSession() async {

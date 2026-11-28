@@ -29,10 +29,7 @@ class HealthSchemaTests(unittest.TestCase):
     def test_health_endpoint_is_registered(self):
         client = TestClient(app)
 
-        with patch("main.search_songs", return_value=[]), patch(
-            "main.get_ytdl_options",
-            return_value={},
-        ):
+        with patch("main.search_songs", return_value=[]):
             response = client.get("/health")
 
         self.assertEqual(response.status_code, 200)

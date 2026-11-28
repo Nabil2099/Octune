@@ -14,6 +14,7 @@ from hashlib import sha1
 from fastembed import TextEmbedding
 import numpy as np
 
+from config import FASTEMBED_CACHE_DIR
 from models.schemas import (
     DiscoveryContext,
     DiscoveryFilters,
@@ -62,7 +63,7 @@ class _DiscoveryFilterConfig:
 def _model() -> TextEmbedding:
     """Load the pretrained model once per backend process."""
     logger.info("Loading recommendation model: %s", MODEL_NAME)
-    return TextEmbedding(model_name=MODEL_NAME)
+    return TextEmbedding(model_name=MODEL_NAME, cache_dir=FASTEMBED_CACHE_DIR)
 
 
 def recommend_music(request: RecommendationRequest) -> RecommendationResponse:

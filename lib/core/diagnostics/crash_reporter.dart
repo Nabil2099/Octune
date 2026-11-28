@@ -1,11 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
-const _crashDsn = String.fromEnvironment('OCTUNE_CRASH_DSN');
-
-final crashReporterProvider = Provider<CrashReporter>((ref) {
-  return CrashReporter(dsn: _crashDsn);
-});
 
 class CrashReporter {
   const CrashReporter({required this.dsn});

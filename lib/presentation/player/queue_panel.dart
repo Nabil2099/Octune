@@ -1,66 +1,67 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../core/state/command_result.dart';
 import '../../data/models/song.dart';
+import '../../features/audio/application/player_bloc.dart';
+import '../../features/audio/application/player_event.dart';
+import '../../features/audio/application/player_state.dart';
 import '../../features/audio/domain/entities/octune_track.dart';
-import '../../providers/queue_provider.dart';
-import '../../providers/audio_provider.dart';
-import '../../providers/now_playing_provider.dart';
 import 'track_radio_sheet.dart';
 
-class QueuePanel extends ConsumerWidget {
+class QueuePanel extends StatelessWidget {
   const QueuePanel({super.key, this.expanded = false});
 
   final bool expanded;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(queueItemsProvider);
-    final currentQueueIndex = ref.watch(currentQueueIndexProvider);
-    final nowPlaying = ref.watch(
-      nowPlayingProvider.select(
-        (state) => (
-          song: state.song,
-          isLoadingStream: state.isLoadingStream,
-          isShuffled: state.isShuffled,
-        ),
-      ),
-    );
+  Widget build(BuildContext context) {
+    return BlocBuilder<PlayerBloc, PlayerState>(
+      buildWhen:
+          (previous, current) =>
+              previous.queue.playQueue != current.queue.playQueue ||
+              previous.queue.currentIndex != current.queue.currentIndex ||
+              previous.song != current.song ||
+              previous.isLoadingStream != current.isLoadingStream ||
+              previous.isShuffled != current.isShuffled,
+      builder: (context, nowPlaying) {
+        final items = nowPlaying.queue.playQueue;
+        final currentQueueIndex = nowPlaying.queue.currentIndex;
 
-    if (items.isEmpty) return const SizedBox.shrink();
+        if (items.isEmpty) return const SizedBox.shrink();
 
-    final currentIndex =
-        currentQueueIndex != null &&
-                currentQueueIndex >= 0 &&
-                currentQueueIndex < items.length
-            ? currentQueueIndex
-            : items.indexWhere((item) => item.id == nowPlaying.song?.id);
+        final currentIndex =
+            currentQueueIndex >= 0 && currentQueueIndex < items.length
+                ? currentQueueIndex
+                : items.indexWhere((item) => item.id == nowPlaying.song?.id);
 
-    if (expanded) {
-      return _ExpandedQueuePanel(
-        items: items,
-        currentIndex: currentIndex,
-        currentSong: nowPlaying.song,
-        isLoadingStream: nowPlaying.isLoadingStream,
-        isShuffled: nowPlaying.isShuffled,
-      );
-    }
-
-    return ExpansionTile(
-      tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-      title: _QueueTitle(items: items, currentIndex: currentIndex),
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 320),
-          child: _QueueList(
+        if (expanded) {
+          return _ExpandedQueuePanel(
             items: items,
             currentIndex: currentIndex,
+            currentSong: nowPlaying.song,
             isLoadingStream: nowPlaying.isLoadingStream,
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-          ),
-        ),
-      ],
+            isShuffled: nowPlaying.isShuffled,
+          );
+        }
+
+        return ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+          title: _QueueTitle(items: items, currentIndex: currentIndex),
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: _QueueList(
+                items: items,
+                currentIndex: currentIndex,
+                isLoadingStream: nowPlaying.isLoadingStream,
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -92,7 +93,7 @@ class _QueueTitle extends StatelessWidget {
   }
 }
 
-class _ExpandedQueuePanel extends ConsumerWidget {
+class _ExpandedQueuePanel extends StatelessWidget {
   const _ExpandedQueuePanel({
     required this.items,
     required this.currentIndex,
@@ -108,7 +109,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
   final bool isShuffled;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final currentItem =
         currentIndex >= 0 && currentIndex < items.length
@@ -187,8 +188,9 @@ class _ExpandedQueuePanel extends ConsumerWidget {
             onPressed:
                 isLoadingStream
                     ? null
-                    : () =>
-                        ref.read(nowPlayingProvider.notifier).toggleShuffle(),
+                    : () => context.read<PlayerBloc>().add(
+                      ToggleShuffleRequested(),
+                    ),
             icon: const Icon(Icons.shuffle_rounded),
             label: Text(isShuffled ? 'Shuffle On' : 'Shuffle'),
           ),
@@ -226,7 +228,7 @@ class _ExpandedQueuePanel extends ConsumerWidget {
   }
 }
 
-class _QueueList extends ConsumerWidget {
+class _QueueList extends StatelessWidget {
   const _QueueList({
     required this.items,
     required this.currentIndex,
@@ -240,7 +242,7 @@ class _QueueList extends ConsumerWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return ReorderableListView.builder(
       shrinkWrap: false,
       buildDefaultDragHandles: false,
@@ -253,9 +255,10 @@ class _QueueList extends ConsumerWidget {
           child: child,
         );
       },
-      onReorder: (oldIndex, newIndex) async {
-        final manager = await ref.read(audioQueueManagerProvider.future);
-        await manager.moveQueueItem(oldIndex, newIndex);
+      onReorderItem: (oldIndex, newIndex) async {
+        await context.read<PlayerBloc>().dispatch(
+          QueueMoveRequested(oldIndex, newIndex),
+        );
       },
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -283,8 +286,9 @@ class _QueueList extends ConsumerWidget {
             ),
           ),
           onDismissed: (_) async {
-            final manager = await ref.read(audioQueueManagerProvider.future);
-            await manager.removeQueueItem(index);
+            await context.read<PlayerBloc>().dispatch(
+              QueueRemoveRequested(index),
+            );
           },
           child: _QueueTile(
             item: item,
@@ -295,13 +299,9 @@ class _QueueList extends ConsumerWidget {
                 isCurrent
                     ? null
                     : () {
-                      ref
-                          .read(nowPlayingProvider.notifier)
-                          .skipToQueueIndex(
-                            index,
-                            nextSongId: item.id,
-                            isYoutube: item.isYoutube,
-                          );
+                      context.read<PlayerBloc>().add(
+                        SkipToTrackRequested(index),
+                      );
                     },
           ),
         );

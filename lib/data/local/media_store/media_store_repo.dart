@@ -1,10 +1,7 @@
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../models/library_permission.dart';
-
-part 'media_store_repo.g.dart';
 
 class MediaStoreRepo {
   final OnAudioQuery _audioQuery = OnAudioQuery();
@@ -42,6 +39,3 @@ class MediaStoreRepo {
     );
   }
 }
-
-@riverpod
-MediaStoreRepo mediaStoreRepo(Ref ref) => MediaStoreRepo();

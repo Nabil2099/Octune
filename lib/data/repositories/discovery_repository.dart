@@ -1,12 +1,8 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
-
 import '../local/database/mixtape_feedback_entity.dart';
 import '../models/discovery.dart';
 import '../models/discovery_context.dart';
 import '../models/song.dart';
 import '../youtube/api_client.dart';
-
-part 'discovery_repository.g.dart';
 
 class DiscoveryRepository {
   const DiscoveryRepository(this._client);
@@ -124,9 +120,4 @@ class DiscoveryRepository {
       playCount: json['play_count'] as int? ?? 0,
     );
   }
-}
-
-@riverpod
-DiscoveryRepository discoveryRepository(Ref ref) {
-  return DiscoveryRepository(ref.watch(apiClientProvider));
 }

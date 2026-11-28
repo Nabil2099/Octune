@@ -1,10 +1,5 @@
 import '../../../../data/models/song.dart';
 
-const _ytHeaders = {
-  'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-};
-
 class OctuneTrack {
   const OctuneTrack({
     required this.id,
@@ -148,7 +143,6 @@ class OctuneTrack {
       isFavorite: song.isFavorite,
       playCount: song.playCount,
       lastVerifiedAt: song.lastVerifiedAt,
-      httpHeaders: song.isYoutube ? _ytHeaders : const {},
     );
   }
 }

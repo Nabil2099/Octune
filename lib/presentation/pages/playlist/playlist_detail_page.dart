@@ -1,30 +1,41 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../core/state/command_result.dart';
+import '../../../core/state/load_state.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../data/local/database/song_entity.dart';
 import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
-import '../../../data/repositories/playlist_playback_state_repository.dart';
-import '../../../providers/now_playing_provider.dart';
-import '../../../providers/playlist_provider.dart';
-import '../../../providers/song_provider.dart';
-import '../../../providers/search_provider.dart';
+import '../../../data/repositories/playlist_repository.dart';
+import '../../../features/audio/application/player_bloc.dart';
+import '../../../features/audio/application/player_event.dart';
+import '../../../features/downloads/application/smart_downloads_bloc.dart';
+import '../../../features/downloads/application/smart_downloads_event.dart';
+import '../../../features/downloads/application/smart_downloads_state.dart';
+import '../../../features/library/application/library_bloc.dart';
+import '../../../features/library/application/library_state.dart';
+import '../../../features/playlists/application/playlists_bloc.dart';
+import '../../../features/playlists/application/playlists_event.dart';
+import '../../../features/playlists/application/playlists_state.dart';
+import '../../../features/search/application/search_bloc.dart';
+import '../../../features/search/application/search_event.dart';
+import '../../../features/search/application/search_state.dart';
 import '../../../services/cache/youtube_cache_service.dart';
 import '../../widgets/song_artwork.dart';
 
-class PlaylistDetailPage extends ConsumerStatefulWidget {
+class PlaylistDetailPage extends StatefulWidget {
   const PlaylistDetailPage({super.key, required this.id});
   final String id;
 
   @override
-  ConsumerState<PlaylistDetailPage> createState() => _PlaylistDetailPageState();
+  State<PlaylistDetailPage> createState() => _PlaylistDetailPageState();
 }
 
-class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
+class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
   final _filterController = TextEditingController();
   List<SongEntity>? _optimisticSongs;
   int? _syncedPlaylistId;
@@ -37,258 +48,283 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _loadPlaylist();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlaylistDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.id != oldWidget.id) _loadPlaylist();
+  }
+
+  void _loadPlaylist() {
+    final id = int.tryParse(widget.id);
+    if (id != null) {
+      context.read<PlaylistsBloc>().add(PlaylistDetailsRequested(id));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final playlistId = int.tryParse(widget.id);
     if (playlistId == null) {
       return const Scaffold(body: Center(child: Text('Invalid playlist id')));
     }
 
-    final playlistAsync = ref.watch(playlistByIdProvider(playlistId));
-    final isSystem = playlistAsync.value?.playlist.isSystem ?? false;
-    final downloadableSongs =
-        playlistAsync.value?.songs
-            .map((song) => song.toSong())
-            .where((song) => song.isYoutube)
-            .toList() ??
-        const <Song>[];
-    final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
+    return BlocSelector<
+      PlaylistsBloc,
+      PlaylistsState,
+      LoadState<PlaylistWithSongs?>
+    >(
+      selector: (state) => state.detail(playlistId),
+      builder: (context, playlistAsync) {
+        final isSystem = playlistAsync.value?.playlist.isSystem ?? false;
+        final downloadableSongs =
+            playlistAsync.value?.songs
+                .map((song) => song.toSong())
+                .where((song) => song.isYoutube)
+                .toList() ??
+            const <Song>[];
+        final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Playlist'),
-        actions: [
-          if (!isSystem) ...[
-            IconButton(
-              onPressed: () async {
-                final current = playlistAsync.value?.playlist.name ?? '';
-                final controller = TextEditingController(text: current);
-                final next = await showDialog<String>(
-                  context: context,
-                  builder:
-                      (context) => AlertDialog(
-                        title: const Text('Rename Playlist'),
-                        content: TextField(controller: controller),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Cancel'),
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Playlist'),
+            actions: [
+              if (!isSystem) ...[
+                IconButton(
+                  onPressed: () async {
+                    final current = playlistAsync.value?.playlist.name ?? '';
+                    final controller = TextEditingController(text: current);
+                    final next = await showDialog<String>(
+                      context: context,
+                      builder:
+                          (context) => AlertDialog(
+                            title: const Text('Rename Playlist'),
+                            content: TextField(controller: controller),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed:
+                                    () => Navigator.of(
+                                      context,
+                                    ).pop(controller.text.trim()),
+                                child: const Text('Save'),
+                              ),
+                            ],
                           ),
-                          FilledButton(
-                            onPressed:
-                                () => Navigator.of(
-                                  context,
-                                ).pop(controller.text.trim()),
-                            child: const Text('Save'),
-                          ),
-                        ],
-                      ),
-                );
+                    );
 
-                final newName = (next ?? '').trim();
-                if (newName.isEmpty) return;
-                await ref
-                    .read(playlistMutationsProvider.notifier)
-                    .rename(playlistId, newName);
-                ref.invalidate(playlistByIdProvider(playlistId));
-              },
-              icon: const Icon(Icons.edit_rounded),
-            ),
-            IconButton(
-              onPressed: () async {
-                await ref
-                    .read(playlistMutationsProvider.notifier)
-                    .delete(playlistId);
-                if (context.mounted) {
-                  Navigator.of(context).pop();
-                }
-              },
-              icon: const Icon(Icons.delete_outline_rounded),
-            ),
-          ],
-        ],
-      ),
-      floatingActionButton:
-          isSystem
-              ? null
-              : FloatingActionButton.extended(
-                onPressed: () async {
-                  if (!context.mounted) return;
-                  await showModalBottomSheet<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    useSafeArea: true,
-                    builder: (context) {
-                      return DraggableScrollableSheet(
-                        expand: false,
-                        initialChildSize: 0.75,
-                        minChildSize: 0.4,
-                        maxChildSize: 0.95,
-                        builder: (context, scrollController) {
-                          return _AddSongsSheet(
-                            playlistId: playlistId,
-                            scrollController: scrollController,
+                    final newName = (next ?? '').trim();
+                    if (newName.isEmpty || !context.mounted) return;
+                    await context.read<PlaylistsBloc>().dispatch(
+                      PlaylistRenamed(playlistId, newName),
+                    );
+                  },
+                  icon: const Icon(Icons.edit_rounded),
+                ),
+                IconButton(
+                  onPressed: () async {
+                    await context.read<PlaylistsBloc>().dispatch(
+                      PlaylistDeleted(playlistId),
+                    );
+                    if (context.mounted) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                ),
+              ],
+            ],
+          ),
+          floatingActionButton:
+              isSystem
+                  ? null
+                  : FloatingActionButton.extended(
+                    onPressed: () async {
+                      if (!context.mounted) return;
+                      await showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        useSafeArea: true,
+                        builder: (context) {
+                          return DraggableScrollableSheet(
+                            expand: false,
+                            initialChildSize: 0.75,
+                            minChildSize: 0.4,
+                            maxChildSize: 0.95,
+                            builder: (context, scrollController) {
+                              return _AddSongsSheet(
+                                playlistId: playlistId,
+                                scrollController: scrollController,
+                              );
+                            },
                           );
                         },
                       );
                     },
-                  );
-                  ref.invalidate(playlistByIdProvider(playlistId));
-                },
-                icon: const Icon(Icons.playlist_add_rounded),
-                label: const Text('Add Songs'),
-              ),
-      body: playlistAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error:
-            (error, _) =>
-                Center(child: Text('Failed to load playlist: $error')),
-        data: (state) {
-          if (state == null) {
-            return const Center(child: Text('Playlist not found'));
-          }
-
-          final songs = [...state.songs];
-          final isSystem = state.playlist.isSystem;
-          _syncOptimisticSongs(playlistId, songs);
-          final allSongs = _optimisticSongs ?? songs;
-          final filter = _filterController.text.trim().toLowerCase();
-          final visibleSongs =
-              filter.isEmpty
-                  ? allSongs
-                  : allSongs.where((song) {
-                    final model = song.toSong();
-                    return model.title.toLowerCase().contains(filter) ||
-                        model.artist.toLowerCase().contains(filter) ||
-                        model.album.toLowerCase().contains(filter);
-                  }).toList();
-          final isFiltering = filter.isNotEmpty;
-
-          return CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: _PlaylistHeader(
-                  name: state.playlist.name,
-                  songs: allSongs.map((song) => song.toSong()).toList(),
-                  downloadableSongs: downloadableSongs,
-                  canDownload: canDownload,
-                  onPlayAll:
-                      allSongs.isEmpty
-                          ? null
-                          : () => _playAll(allSongs, shuffle: false),
-                  onShuffle:
-                      allSongs.isEmpty
-                          ? null
-                          : () => _playAll(allSongs, shuffle: true),
-                  onDownload:
-                      canDownload
-                          ? () => _downloadPlaylist(
-                            state.playlist.name,
-                            downloadableSongs,
-                          )
-                          : null,
-                ),
-              ),
-              if (allSongs.length >= 12 || isFiltering)
-                SliverToBoxAdapter(
-                  child: _PlaylistSearchField(
-                    controller: _filterController,
-                    resultCount: visibleSongs.length,
-                    totalCount: allSongs.length,
-                    onChanged: (_) => setState(() {}),
-                    onClear:
-                        isFiltering
-                            ? () {
-                              _filterController.clear();
-                              setState(() {});
-                            }
-                            : null,
+                    icon: const Icon(Icons.playlist_add_rounded),
+                    label: const Text('Add Songs'),
                   ),
-                ),
-              if (allSongs.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyPlaylistState(isSystem: isSystem),
-                )
-              else if (visibleSongs.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyFilterState(),
-                )
-              else if (isSystem)
-                SliverList.builder(
-                  itemCount: visibleSongs.length,
-                  itemBuilder: (context, index) {
-                    final song = visibleSongs[index];
-                    return _PlaylistSongTile(
-                      song: song,
-                      songs: allSongs,
-                      surfaceId: 'playlist:$playlistId',
-                    );
-                  },
-                )
-              else if (isFiltering)
-                SliverList.builder(
-                  itemCount: visibleSongs.length,
-                  itemBuilder: (context, index) {
-                    final song = visibleSongs[index];
-                    return Dismissible(
-                      key: ValueKey('filtered-playlist-song-${song.id}'),
-                      direction: DismissDirection.endToStart,
-                      background: const _RemoveSongBackground(),
-                      onDismissed:
-                          (_) => _removeWithUndo(
-                            playlistId: playlistId,
-                            song: song,
-                            currentSongs: allSongs,
-                          ),
-                      child: _PlaylistSongTile(
-                        song: song,
-                        songs: allSongs,
-                        surfaceId: 'playlist:$playlistId',
+          body: playlistAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error:
+                (error, _) =>
+                    Center(child: Text('Failed to load playlist: $error')),
+            data: (state) {
+              if (state == null) {
+                return const Center(child: Text('Playlist not found'));
+              }
+
+              final songs = [...state.songs];
+              final isSystem = state.playlist.isSystem;
+              _syncOptimisticSongs(playlistId, songs);
+              final allSongs = _optimisticSongs ?? songs;
+              final filter = _filterController.text.trim().toLowerCase();
+              final visibleSongs =
+                  filter.isEmpty
+                      ? allSongs
+                      : allSongs.where((song) {
+                        final model = song.toSong();
+                        return model.title.toLowerCase().contains(filter) ||
+                            model.artist.toLowerCase().contains(filter) ||
+                            model.album.toLowerCase().contains(filter);
+                      }).toList();
+              final isFiltering = filter.isNotEmpty;
+
+              return CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: _PlaylistHeader(
+                      name: state.playlist.name,
+                      songs: allSongs.map((song) => song.toSong()).toList(),
+                      downloadableSongs: downloadableSongs,
+                      canDownload: canDownload,
+                      onPlayAll:
+                          allSongs.isEmpty
+                              ? null
+                              : () => _playAll(allSongs, shuffle: false),
+                      onShuffle:
+                          allSongs.isEmpty
+                              ? null
+                              : () => _playAll(allSongs, shuffle: true),
+                      onDownload:
+                          canDownload
+                              ? () => _downloadPlaylist(
+                                state.playlist.name,
+                                downloadableSongs,
+                              )
+                              : null,
+                    ),
+                  ),
+                  if (allSongs.length >= 12 || isFiltering)
+                    SliverToBoxAdapter(
+                      child: _PlaylistSearchField(
+                        controller: _filterController,
+                        resultCount: visibleSongs.length,
+                        totalCount: allSongs.length,
+                        onChanged: (_) => setState(() {}),
+                        onClear:
+                            isFiltering
+                                ? () {
+                                  _filterController.clear();
+                                  setState(() {});
+                                }
+                                : null,
                       ),
-                    );
-                  },
-                )
-              else
-                SliverReorderableList(
-                  itemCount: allSongs.length,
-                  onReorder:
-                      (oldIndex, newIndex) => _reorderOptimistically(
-                        playlistId: playlistId,
-                        oldIndex: oldIndex,
-                        newIndex: newIndex,
-                        currentSongs: allSongs,
-                      ),
-                  itemBuilder: (context, index) {
-                    final song = allSongs[index];
-                    return Dismissible(
-                      key: ValueKey('playlist-song-${song.id}'),
-                      direction: DismissDirection.endToStart,
-                      background: const _RemoveSongBackground(),
-                      onDismissed:
-                          (_) => _removeWithUndo(
-                            playlistId: playlistId,
-                            song: song,
-                            currentSongs: allSongs,
-                          ),
-                      child: ReorderableDragStartListener(
-                        key: ValueKey('song-${song.id}'),
-                        index: index,
-                        child: _PlaylistSongTile(
+                    ),
+                  if (allSongs.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _EmptyPlaylistState(isSystem: isSystem),
+                    )
+                  else if (visibleSongs.isEmpty)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _EmptyFilterState(),
+                    )
+                  else if (isSystem)
+                    SliverList.builder(
+                      itemCount: visibleSongs.length,
+                      itemBuilder: (context, index) {
+                        final song = visibleSongs[index];
+                        return _PlaylistSongTile(
                           song: song,
                           songs: allSongs,
                           surfaceId: 'playlist:$playlistId',
-                          showDragHandle: true,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              const SliverToBoxAdapter(child: SizedBox(height: 120)),
-            ],
-          );
-        },
-      ),
+                        );
+                      },
+                    )
+                  else if (isFiltering)
+                    SliverList.builder(
+                      itemCount: visibleSongs.length,
+                      itemBuilder: (context, index) {
+                        final song = visibleSongs[index];
+                        return Dismissible(
+                          key: ValueKey('filtered-playlist-song-${song.id}'),
+                          direction: DismissDirection.endToStart,
+                          background: const _RemoveSongBackground(),
+                          onDismissed:
+                              (_) => _removeWithUndo(
+                                playlistId: playlistId,
+                                song: song,
+                                currentSongs: allSongs,
+                              ),
+                          child: _PlaylistSongTile(
+                            song: song,
+                            songs: allSongs,
+                            surfaceId: 'playlist:$playlistId',
+                          ),
+                        );
+                      },
+                    )
+                  else
+                    SliverReorderableList(
+                      itemCount: allSongs.length,
+                      onReorderItem:
+                          (oldIndex, newIndex) => _reorderOptimistically(
+                            playlistId: playlistId,
+                            oldIndex: oldIndex,
+                            newIndex: newIndex,
+                            currentSongs: allSongs,
+                          ),
+                      itemBuilder: (context, index) {
+                        final song = allSongs[index];
+                        return Dismissible(
+                          key: ValueKey('playlist-song-${song.id}'),
+                          direction: DismissDirection.endToStart,
+                          background: const _RemoveSongBackground(),
+                          onDismissed:
+                              (_) => _removeWithUndo(
+                                playlistId: playlistId,
+                                song: song,
+                                currentSongs: allSongs,
+                              ),
+                          child: ReorderableDragStartListener(
+                            key: ValueKey('song-${song.id}'),
+                            index: index,
+                            child: _PlaylistSongTile(
+                              song: song,
+                              songs: allSongs,
+                              surfaceId: 'playlist:$playlistId',
+                              showDragHandle: true,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 120)),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -331,11 +367,11 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     });
 
     try {
-      await ref
-          .read(playlistMutationsProvider.notifier)
-          .reorderSongs(playlistId, mutable.map((e) => e.id).toList());
+      await context.read<PlaylistsBloc>().dispatch(
+        PlaylistReordered(playlistId, mutable.map((e) => e.id).toList()),
+      );
       if (!mounted) return;
-      ref.invalidate(playlistByIdProvider(playlistId));
+      context.read<PlaylistsBloc>().add(PlaylistDetailsRequested(playlistId));
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticSongs = previous);
@@ -385,11 +421,11 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     }
 
     try {
-      await ref
-          .read(playlistMutationsProvider.notifier)
-          .removeSong(playlistId, song.id);
+      await context.read<PlaylistsBloc>().dispatch(
+        PlaylistSongRemoved(playlistId, song.id),
+      );
       if (!mounted) return;
-      ref.invalidate(playlistByIdProvider(playlistId));
+      context.read<PlaylistsBloc>().add(PlaylistDetailsRequested(playlistId));
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticSongs = previous);
@@ -405,13 +441,15 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     if (songs.isEmpty) return;
     final queue = songs.map((song) => song.toSong()).toList();
     if (shuffle) queue.shuffle();
-    ref.read(nowPlayingProvider.notifier).playSong(queue.first, queue);
+    context.read<PlayerBloc>().add(PlaySongRequested(queue.first, queue));
   }
 
   Future<void> _downloadPlaylist(String playlistName, List<Song> songs) async {
     if (songs.isEmpty || kIsWeb) return;
-    final service = await ref.read(youtubeCacheServiceProvider.future);
-    await service.queueDownloads(songs, sourceName: playlistName);
+    final downloads = context.read<SmartDownloadsBloc>();
+    await downloads.dispatch(
+      DownloadSongsRequested(songs, sourceName: playlistName),
+    );
     if (!mounted) return;
     _showSnack(context, 'Queued ${songs.length} playlist songs.');
   }
@@ -728,7 +766,7 @@ class _RemoveSongBackground extends StatelessWidget {
   }
 }
 
-class _PlaylistSongTile extends ConsumerWidget {
+class _PlaylistSongTile extends StatelessWidget {
   const _PlaylistSongTile({
     required this.song,
     required this.songs,
@@ -742,7 +780,7 @@ class _PlaylistSongTile extends ConsumerWidget {
   final bool showDragHandle;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final songModel = song.toSong();
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -789,14 +827,11 @@ class _PlaylistSongTile extends ConsumerWidget {
                       size: 20,
                     )
                     : null,
-            onTap: () async {
+            onTap: () {
               final queue = songs.map((e) => e.toSong()).toList();
-              if (surfaceId != null) {
-                await ref
-                    .read(playlistPlaybackStateRepositoryProvider)
-                    .save(surfaceId: surfaceId!, song: songModel);
-              }
-              ref.read(nowPlayingProvider.notifier).playSong(songModel, queue);
+              context.read<PlayerBloc>().add(
+                PlaySongRequested(songModel, queue, surfaceId: surfaceId),
+              );
             },
           ),
         ),
@@ -805,123 +840,131 @@ class _PlaylistSongTile extends ConsumerWidget {
   }
 }
 
-class _WaterFillingThumbnail extends ConsumerWidget {
+class _WaterFillingThumbnail extends StatelessWidget {
   const _WaterFillingThumbnail({required this.song, required this.size});
 
   final SongEntity song;
   final double size;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final downloadState = ref.watch(youtubeDownloadStateProvider).value;
-    final isDownloadingThis =
-        downloadState != null &&
-        downloadState.isActive &&
-        downloadState.activeTitle == song.title;
+  Widget build(BuildContext context) {
+    return BlocSelector<
+      SmartDownloadsBloc,
+      SmartDownloadsState,
+      YoutubeDownloadState?
+    >(
+      selector: (state) => state.progress.value,
+      builder: (context, downloadState) {
+        final isDownloadingThis =
+            downloadState != null &&
+            downloadState.isActive &&
+            downloadState.activeTitle == song.title;
 
-    double fillRatio = 0.0;
-    bool isQueued = false;
-    bool isCached = false;
+        double fillRatio = 0.0;
+        bool isQueued = false;
+        bool isCached = false;
 
-    if (song.cacheStatus == SongCacheStatus.cached) {
-      fillRatio = 1.0;
-      isCached = true;
-    } else if (song.cacheStatus == SongCacheStatus.downloading) {
-      fillRatio = isDownloadingThis ? downloadState.activeProgress : 0.15;
-    } else if (song.cacheStatus == SongCacheStatus.queued) {
-      fillRatio = 0.05;
-      isQueued = true;
-    }
+        if (song.cacheStatus == SongCacheStatus.cached) {
+          fillRatio = 1.0;
+          isCached = true;
+        } else if (song.cacheStatus == SongCacheStatus.downloading) {
+          fillRatio = isDownloadingThis ? downloadState.activeProgress : 0.15;
+        } else if (song.cacheStatus == SongCacheStatus.queued) {
+          fillRatio = 0.05;
+          isQueued = true;
+        }
 
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color:
-              (isDownloadingThis || isQueued)
-                  ? const Color(0xFF00FFCC).withValues(alpha: 0.5)
-                  : Colors.transparent,
-          width: 1.2,
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(9),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: SongArtwork(
-                imageUrl: song.thumbnailUrl,
-                isYoutube: song.isYoutube,
-                size: size,
-              ),
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color:
+                  (isDownloadingThis || isQueued)
+                      ? const Color(0xFF00FFCC).withValues(alpha: 0.5)
+                      : Colors.transparent,
+              width: 1.2,
             ),
-            if (fillRatio > 0)
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 600),
-                curve: Curves.easeOutCubic,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: size * fillRatio,
-                child: Container(
-                  color: const Color(0xFF00BFFF).withValues(alpha: 0.36),
-                  child:
-                      isDownloadingThis
-                          ? const LinearProgressIndicator(
-                            minHeight: 1.5,
-                            backgroundColor: Colors.transparent,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              Color(0xFF00FFCC),
-                            ),
-                          )
-                          : null,
-                ),
-              ),
-            if (isCached)
-              Positioned(
-                right: 4,
-                bottom: 4,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0.0, end: 1.0),
-                  duration: const Duration(milliseconds: 600),
-                  curve: Curves.elasticOut,
-                  builder: (context, scale, child) {
-                    return Transform.scale(scale: scale, child: child);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF00FFCC),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.check,
-                      size: 8,
-                      color: Colors.black,
-                    ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: SongArtwork(
+                    imageUrl: song.thumbnailUrl,
+                    isYoutube: song.isYoutube,
+                    size: size,
                   ),
                 ),
-              ),
-            if (isQueued)
-              Positioned(
-                right: 4,
-                bottom: 4,
-                child: const Icon(
-                  Icons.hourglass_bottom_rounded,
-                  size: 10,
-                  color: Color(0xFF00BFFF),
-                ),
-              ),
-          ],
-        ),
-      ),
+                if (fillRatio > 0)
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 600),
+                    curve: Curves.easeOutCubic,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: size * fillRatio,
+                    child: Container(
+                      color: const Color(0xFF00BFFF).withValues(alpha: 0.36),
+                      child:
+                          isDownloadingThis
+                              ? const LinearProgressIndicator(
+                                minHeight: 1.5,
+                                backgroundColor: Colors.transparent,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Color(0xFF00FFCC),
+                                ),
+                              )
+                              : null,
+                    ),
+                  ),
+                if (isCached)
+                  Positioned(
+                    right: 4,
+                    bottom: 4,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0.0, end: 1.0),
+                      duration: const Duration(milliseconds: 600),
+                      curve: Curves.elasticOut,
+                      builder: (context, scale, child) {
+                        return Transform.scale(scale: scale, child: child);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF00FFCC),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.check,
+                          size: 8,
+                          color: Colors.black,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (isQueued)
+                  Positioned(
+                    right: 4,
+                    bottom: 4,
+                    child: const Icon(
+                      Icons.hourglass_bottom_rounded,
+                      size: 10,
+                      color: Color(0xFF00BFFF),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-class _SyncToDeepCacheSwitch extends ConsumerWidget {
+class _SyncToDeepCacheSwitch extends StatelessWidget {
   const _SyncToDeepCacheSwitch({
     required this.songs,
     required this.playlistName,
@@ -931,63 +974,73 @@ class _SyncToDeepCacheSwitch extends ConsumerWidget {
   final String playlistName;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final downloadState = ref.watch(youtubeDownloadStateProvider).value;
-    final isSyncing =
-        downloadState != null &&
-        downloadState.isActive &&
-        downloadState.sourceName == playlistName;
+  Widget build(BuildContext context) {
+    return BlocSelector<
+      SmartDownloadsBloc,
+      SmartDownloadsState,
+      YoutubeDownloadState?
+    >(
+      selector: (state) => state.progress.value,
+      builder: (context, downloadState) {
+        final isSyncing =
+            downloadState != null &&
+            downloadState.isActive &&
+            downloadState.sourceName == playlistName;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text(
-          'Sync Offline',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: AppColors.textMuted,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Switch(
-          value: isSyncing,
-          activeTrackColor: const Color(0xFF00FFCC).withValues(alpha: 0.5),
-          activeThumbColor: const Color(0xFF00FFCC),
-          onChanged: (active) async {
-            final messenger = ScaffoldMessenger.of(context);
-            final theme = Theme.of(context);
-            final service = await ref.read(youtubeCacheServiceProvider.future);
-            if (active) {
-              await service.queueDownloads(songs, sourceName: playlistName);
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text('Offline sync queued for "$playlistName".'),
-                  behavior: SnackBarBehavior.floating,
-                  backgroundColor: theme.colorScheme.primary,
-                ),
-              );
-            } else {
-              for (final song in songs) {
-                await service.removeCachedSong(song);
-              }
-              messenger.showSnackBar(
-                const SnackBar(
-                  content: Text('Removed playlist offline sync cache.'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            }
-          },
-        ),
-      ],
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Sync Offline',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textMuted,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Switch(
+              value: isSyncing,
+              activeTrackColor: const Color(0xFF00FFCC).withValues(alpha: 0.5),
+              activeThumbColor: const Color(0xFF00FFCC),
+              onChanged: (active) async {
+                final messenger = ScaffoldMessenger.of(context);
+                final theme = Theme.of(context);
+                final downloads = context.read<SmartDownloadsBloc>();
+                if (active) {
+                  await downloads.dispatch(
+                    DownloadSongsRequested(songs, sourceName: playlistName),
+                  );
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('Offline sync queued for "$playlistName".'),
+                      behavior: SnackBarBehavior.floating,
+                      backgroundColor: theme.colorScheme.primary,
+                    ),
+                  );
+                } else {
+                  for (final song in songs) {
+                    await downloads.dispatch(CachedSongRemovalRequested(song));
+                  }
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('Removed playlist offline sync cache.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              },
+            ),
+          ],
+        );
+      },
     );
   }
 }
 
 // ─── Add Songs Bottom Sheet ─────────────────────────────────────────────
 
-class _AddSongsSheet extends ConsumerStatefulWidget {
+class _AddSongsSheet extends StatefulWidget {
   const _AddSongsSheet({
     required this.playlistId,
     required this.scrollController,
@@ -997,10 +1050,10 @@ class _AddSongsSheet extends ConsumerStatefulWidget {
   final ScrollController scrollController;
 
   @override
-  ConsumerState<_AddSongsSheet> createState() => _AddSongsSheetState();
+  State<_AddSongsSheet> createState() => _AddSongsSheetState();
 }
 
-class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
+class _AddSongsSheetState extends State<_AddSongsSheet> {
   final _searchController = TextEditingController();
   final _addedIds = <String>{}; // Track songs added this session for feedback
 
@@ -1012,69 +1065,78 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final searchState = ref.watch(searchProvider(SearchScope.playlistAdd));
-    final localSongsAsync = ref.watch(localSongsProvider);
-
-    return Column(
-      children: [
-        // ── Handle ──
-        Center(
-          child: Container(
-            width: 42,
-            height: 4,
-            margin: const EdgeInsets.only(top: 12, bottom: 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              color: Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: 0.3),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Text(
-            'Add Songs',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ),
-        // ── Search bar ──
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: TextField(
-            controller: _searchController,
-            textInputAction: TextInputAction.search,
-            onSubmitted: (value) {
-              ref
-                  .read(searchProvider(SearchScope.playlistAdd).notifier)
-                  .search(value);
-            },
-            decoration: InputDecoration(
-              hintText: 'Search local library + YouTube',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: IconButton(
-                onPressed: () {
-                  _searchController.clear();
-                  ref
-                      .read(searchProvider(SearchScope.playlistAdd).notifier)
-                      .search('');
-                },
-                icon: const Icon(Icons.close_rounded),
-              ),
-              isDense: true,
-            ),
-          ),
-        ),
-        // ── Results ──
-        Expanded(child: _buildResults(context, searchState, localSongsAsync)),
-      ],
+    return BlocSelector<SearchBloc, SearchState, LoadState<SearchResults>>(
+      selector: (state) => state.playlistAdd,
+      builder: (context, searchState) {
+        return BlocSelector<LibraryBloc, LibraryState, LoadState<List<Song>>>(
+          selector: (state) => state.songs,
+          builder: (context, localSongsAsync) {
+            return Column(
+              children: [
+                // ── Handle ──
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 12, bottom: 8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.3),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Text(
+                    'Add Songs',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                // ── Search bar ──
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: TextField(
+                    controller: _searchController,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (value) {
+                      context.read<SearchBloc>().add(
+                        SearchRequested(SearchScope.playlistAdd, value),
+                      );
+                    },
+                    decoration: InputDecoration(
+                      hintText: 'Search local library + YouTube',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: IconButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          context.read<SearchBloc>().add(
+                            SearchRequested(SearchScope.playlistAdd, ''),
+                          );
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                // ── Results ──
+                Expanded(
+                  child: _buildResults(context, searchState, localSongsAsync),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
   Widget _buildResults(
     BuildContext context,
-    AsyncValue<SearchResults> searchState,
-    AsyncValue<List<Song>> localSongsAsync,
+    LoadState<SearchResults> searchState,
+    LoadState<List<Song>> localSongsAsync,
   ) {
     final hasQuery = _searchController.text.trim().isNotEmpty;
 
@@ -1171,8 +1233,8 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
 
   Future<void> _addSong(Song song) async {
     final identity = songIdentity(song);
-    final playlist = await ref.read(
-      playlistByIdProvider(widget.playlistId).future,
+    final playlist = await context.read<PlaylistRepository>().getById(
+      widget.playlistId,
     );
     final hasDuplicate =
         playlist?.songs
@@ -1210,9 +1272,14 @@ class _AddSongsSheetState extends ConsumerState<_AddSongsSheet> {
       allowDuplicate = true;
     }
 
-    await ref
-        .read(playlistMutationsProvider.notifier)
-        .addSongModel(widget.playlistId, song, allowDuplicate: allowDuplicate);
+    if (!mounted) return;
+    await context.read<PlaylistsBloc>().dispatch(
+      PlaylistSongAdded(
+        widget.playlistId,
+        song,
+        allowDuplicate: allowDuplicate,
+      ),
+    );
 
     if (mounted) {
       setState(() => _addedIds.add(identity));

@@ -1,18 +1,16 @@
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../local/database/app_database.dart';
 
-part 'recent_search_repository.g.dart';
-
 class RecentSearchRepository {
-  const RecentSearchRepository();
+  const RecentSearchRepository(this._database);
+
+  final Database _database;
 
   Stream<List<String>> watchQueries({int limit = 15}) async* {
-    final db = await AppDatabase.getInstance();
     yield* AppDatabase.recentSearchesStore
         .query(finder: Finder(sortOrders: [SortOrder('searchedAt', false)]))
-        .onSnapshots(db)
+        .onSnapshots(_database)
         .map(
           (records) =>
               records
@@ -28,8 +26,7 @@ class RecentSearchRepository {
     if (trimmed.isEmpty) return;
 
     final normalized = trimmed.toLowerCase();
-    final db = await AppDatabase.getInstance();
-    await db.transaction((txn) async {
+    await _database.transaction((txn) async {
       await AppDatabase.recentSearchesStore.record(normalized).put(txn, {
         'query': trimmed,
         'searchedAt': DateTime.now().millisecondsSinceEpoch,
@@ -46,17 +43,6 @@ class RecentSearchRepository {
   }
 
   Future<void> clear() async {
-    final db = await AppDatabase.getInstance();
-    await AppDatabase.recentSearchesStore.delete(db);
+    await AppDatabase.recentSearchesStore.delete(_database);
   }
-}
-
-@riverpod
-RecentSearchRepository recentSearchRepository(Ref ref) {
-  return const RecentSearchRepository();
-}
-
-@riverpod
-Stream<List<String>> recentSearchQueries(Ref ref) {
-  return ref.watch(recentSearchRepositoryProvider).watchQueries();
 }

@@ -4,18 +4,15 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:sembast/sembast.dart';
 
 import '../../data/local/database/app_database.dart';
 import '../../data/local/database/song_entity.dart';
 import '../../data/models/song.dart';
 import '../../data/repositories/song_repository.dart';
-import '../../data/youtube/yt_stream_repo.dart';
-import '../../providers/youtube_provider.dart';
-
-part 'youtube_cache_service.g.dart';
+import '../../features/audio/infrastructure/youtube_stream_resolver.dart';
 
 const defaultYoutubeCacheLimitBytes = 1024 * 1024 * 1024;
 
@@ -90,10 +87,16 @@ class _DownloadJob {
 }
 
 class YoutubeCacheService {
-  YoutubeCacheService(this._songRepository, this._ytStreamRepo);
+  YoutubeCacheService(
+    this._songRepository,
+    this._streamResolver,
+    this._database,
+  );
+
+  final Database _database;
 
   final SongRepository _songRepository;
-  final YtStreamRepo _ytStreamRepo;
+  final YoutubeStreamResolver _streamResolver;
   final Dio _dio = Dio();
   final Queue<_DownloadJob> _downloadQueue = Queue<_DownloadJob>();
   final Set<String> _queuedIds = {};
@@ -103,12 +106,20 @@ class YoutubeCacheService {
 
   YoutubeDownloadState _downloadState = const YoutubeDownloadState();
   bool _isProcessingQueue = false;
+  bool _disposed = false;
+
+  void dispose() {
+    _disposed = true;
+    _dio.close(force: true);
+    unawaited(_downloadStateController.close());
+  }
 
   Future<void> queueDownload(Song song) async {
     await queueDownloads([song]);
   }
 
   Future<void> queueDownloads(List<Song> songs, {String? sourceName}) async {
+    if (_disposed) return;
     final youtubeSongs = songs.where((song) => song.isYoutube).toList();
     if (youtubeSongs.isEmpty) return;
 
@@ -152,6 +163,12 @@ class YoutubeCacheService {
         }
       }
 
+      if (_disposed) return;
+      if (_queuedIds.contains(youtubeId) ||
+          _downloadingIds.contains(youtubeId)) {
+        skipped += 1;
+        continue;
+      }
       _downloadQueue.add(_DownloadJob(song: song, youtubeId: youtubeId));
       _queuedIds.add(youtubeId);
       accepted += 1;
@@ -181,7 +198,7 @@ class YoutubeCacheService {
     if (_isProcessingQueue) return;
     _isProcessingQueue = true;
     try {
-      while (_downloadQueue.isNotEmpty) {
+      while (!_disposed && _downloadQueue.isNotEmpty) {
         final job = _downloadQueue.removeFirst();
         _queuedIds.remove(job.youtubeId);
         _downloadingIds.add(job.youtubeId);
@@ -204,7 +221,7 @@ class YoutubeCacheService {
           clearActiveTitle: true,
         ),
       );
-      if (_downloadQueue.isNotEmpty) unawaited(_processQueue());
+      if (!_disposed && _downloadQueue.isNotEmpty) unawaited(_processQueue());
     }
   }
 
@@ -229,17 +246,11 @@ class YoutubeCacheService {
         lastVerifiedAt: DateTime.now().millisecondsSinceEpoch,
       );
       final dir = await _cacheDir();
-      final path = '${dir.path}/$youtubeId.m4a';
-      final url = await _ytStreamRepo.resolveStreamUrl(youtubeId);
-      await _dio.download(
-        url,
+      final stream = await _streamResolver.resolve(youtubeId);
+      final path = p.join(dir.path, '$youtubeId.${stream.extension}');
+      await _dio.downloadUri(
+        stream.uri,
         path,
-        options: Options(
-          headers: const {
-            'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          },
-        ),
         onReceiveProgress: (received, total) {
           if (total <= 0) return;
           _setDownloadState(
@@ -380,10 +391,9 @@ class YoutubeCacheService {
   }
 
   Stream<YoutubeCacheStats> watchCacheStats() async* {
-    final db = await AppDatabase.getInstance();
     yield* AppDatabase.songsStore
         .query()
-        .onSnapshots(db)
+        .onSnapshots(_database)
         .asyncMap((_) => cacheStats());
   }
 
@@ -407,24 +417,23 @@ class YoutubeCacheService {
   }
 
   Future<int> getCacheLimitBytes() async {
-    final db = await AppDatabase.getInstance();
     final raw = await AppDatabase.settingsStore
         .record('youtube_cache_max_bytes')
-        .get(db);
+        .get(_database);
     return raw?['value'] as int? ?? defaultYoutubeCacheLimitBytes;
   }
 
   Future<void> setCacheLimitBytes(int bytes) async {
-    final db = await AppDatabase.getInstance();
-    await AppDatabase.settingsStore.record('youtube_cache_max_bytes').put(db, {
-      'value': bytes,
-    });
+    await AppDatabase.settingsStore.record('youtube_cache_max_bytes').put(
+      _database,
+      {'value': bytes},
+    );
     await cleanupLru(maxBytes: bytes);
   }
 
   Future<Directory> _cacheDir() async {
     final root = await getApplicationSupportDirectory();
-    final dir = Directory('${root.path}/youtube_cache');
+    final dir = Directory(p.join(root.path, 'youtube_cache'));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -444,23 +453,4 @@ class YoutubeCacheService {
       _downloadStateController.add(state);
     }
   }
-}
-
-@riverpod
-Future<YoutubeCacheService> youtubeCacheService(Ref ref) async {
-  final songRepository = await ref.watch(songRepositoryProvider.future);
-  final streamRepo = ref.watch(ytStreamRepoProvider);
-  return YoutubeCacheService(songRepository, streamRepo);
-}
-
-@riverpod
-Stream<YoutubeCacheStats> youtubeCacheStats(Ref ref) async* {
-  final service = await ref.watch(youtubeCacheServiceProvider.future);
-  yield* service.watchCacheStats();
-}
-
-@riverpod
-Stream<YoutubeDownloadState> youtubeDownloadState(Ref ref) async* {
-  final service = await ref.watch(youtubeCacheServiceProvider.future);
-  yield* service.watchDownloadState();
 }
