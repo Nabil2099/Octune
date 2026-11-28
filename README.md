@@ -11,7 +11,7 @@ The app includes a dark visual style, mini and full-screen player controls, sync
 - GoRouter for navigation
 - just_audio and audio_service for playback
 - Sembast for cross-platform local persistence
-- FastEmbed with `sentence-transformers/all-MiniLM-L6-v2` for backend ML recommendations
+- FastEmbed with `BAAI/bge-small-en-v1.5` for backend ML recommendations
 - on_audio_query for reading local audio files
 - FastAPI backend for search, metadata, lyrics, and recommendations
 - ytmusicapi, youtube_explode_dart, and LRCLIB for metadata, on-device streaming, and lyrics lookup
@@ -100,11 +100,11 @@ flutter devices
 flutter run -d <device-id>
 ```
 
-The Flutter app uses the temporary staging backend by default in debug,
-release, and across all platforms:
+The Flutter app uses the Vercel production backend by default in debug
+and release builds:
 
 ```txt
-https://api.octune.tech
+https://octune-api.vercel.app
 ```
 
 To use a local backend on a physical Android device over USB, forward the backend port and pass an explicit override:
@@ -125,25 +125,7 @@ public Invidious API if native extraction fails. Set
 `--dart-define=OCTUNE_INVIDIOUS_URL=https://your-invidious-instance` to use
 another instance.
 
-## Staging API
-
-Temporary staging backend:
-
-```txt
-https://api.octune.tech
-```
-
-All builds use this URL by default unless `OCTUNE_API_URL` is provided.
-
-Override:
-
-```bash
-flutter run --dart-define=OCTUNE_API_URL=https://your-api-url
-flutter build apk --release --dart-define=OCTUNE_API_URL=https://your-api-url
-```
-
-This staging URL currently depends on the developer laptop running the backend
-behind Cloudflare Tunnel.
+See [backend deployment](backend/README_DEPLOY.md) for the Vercel CLI steps.
 
 ## Lyrics Layer
 

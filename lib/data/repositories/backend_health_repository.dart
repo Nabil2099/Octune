@@ -2,6 +2,7 @@ import '../models/backend_health.dart';
 import '../models/discovery.dart';
 import '../models/song.dart';
 import '../youtube/api_client.dart';
+import '../youtube/api_exception.dart';
 
 class BackendHealthRepository {
   const BackendHealthRepository(this._client);
@@ -9,7 +10,13 @@ class BackendHealthRepository {
   final ApiClient _client;
 
   Future<BackendHealth> checkHealth() async {
-    final data = await _client.get('/health');
+    Object? data;
+    try {
+      data = await _client.get('/health/details');
+    } on ApiException catch (error) {
+      if (error.statusCode != 404) rethrow;
+      data = await _client.get('/health');
+    }
     return BackendHealth.fromJson((data as Map).cast<String, dynamic>());
   }
 

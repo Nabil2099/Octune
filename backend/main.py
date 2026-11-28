@@ -100,11 +100,16 @@ async def _run_blocking(
 
 
 @app.get("/", tags=["health"])
-async def health():
+async def index():
     return {"status": "ok", "service": "octune-api"}
 
 
-@app.get("/health", response_model=HealthResponse, tags=["health"])
+@app.get("/health", tags=["health"])
+async def health():
+    return {"status": "ok"}
+
+
+@app.get("/health/details", response_model=HealthResponse, tags=["health"])
 async def health_detail():
     started = time.perf_counter()
     upstream = await _check_upstream()
@@ -317,7 +322,7 @@ async def lyrics(
     summary="Recommend music using a pretrained ML embedding model",
 )
 async def recommendations(payload: RecommendationRequest):
-    """Ranks candidate songs with sentence-transformers/all-MiniLM-L6-v2."""
+    """Ranks candidate songs using text embeddings."""
     started = time.perf_counter()
     try:
         response = await _run_blocking(

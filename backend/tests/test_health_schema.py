@@ -29,8 +29,16 @@ class HealthSchemaTests(unittest.TestCase):
     def test_health_endpoint_is_registered(self):
         client = TestClient(app)
 
-        with patch("main.search_songs", return_value=[]):
+        with patch("main.search_songs", side_effect=AssertionError):
             response = client.get("/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
+    def test_detailed_health_endpoint_has_diagnostics(self):
+        client = TestClient(app)
+        with patch("main.search_songs", return_value=[]):
+            response = client.get("/health/details")
 
         self.assertEqual(response.status_code, 200)
         body = response.json()

@@ -8,11 +8,14 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import sha1
+from threading import Lock
+from typing import TYPE_CHECKING
 
-from fastembed import TextEmbedding
 import numpy as np
+
+if TYPE_CHECKING:
+    from fastembed import TextEmbedding
 
 from config import FASTEMBED_CACHE_DIR
 from models.schemas import (
@@ -33,7 +36,9 @@ from services.music_service import get_related_tracks
 
 logger = logging.getLogger("octune.recommendations")
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+MODEL_NAME = "BAAI/bge-small-en-v1.5"
+_embedding_model: TextEmbedding | None = None
+_model_lock = Lock()
 _MIXTAPE_CACHE_TTL_SECONDS = 10 * 60
 _MIXTAPE_CACHE_MAX = 64
 _MIXTAPE_CACHE: OrderedDict[str, tuple[float, RecommendationResponse]] = OrderedDict()
@@ -59,11 +64,18 @@ class _DiscoveryFilterConfig:
     max_artist_repeats: int | None = None
 
 
-@lru_cache(maxsize=1)
 def _model() -> TextEmbedding:
-    """Load the pretrained model once per backend process."""
-    logger.info("Loading recommendation model: %s", MODEL_NAME)
-    return TextEmbedding(model_name=MODEL_NAME, cache_dir=FASTEMBED_CACHE_DIR)
+    """Initialize the model on the first embedding request in each process."""
+    global _embedding_model
+    with _model_lock:
+        if _embedding_model is None:
+            from fastembed import TextEmbedding
+
+            logger.info("Loading recommendation model: %s", MODEL_NAME)
+            _embedding_model = TextEmbedding(
+                model_name=MODEL_NAME, cache_dir=FASTEMBED_CACHE_DIR, threads=2
+            )
+        return _embedding_model
 
 
 def recommend_music(request: RecommendationRequest) -> RecommendationResponse:

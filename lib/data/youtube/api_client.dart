@@ -3,12 +3,12 @@ import 'package:flutter/foundation.dart';
 
 import 'api_exception.dart';
 
-const _stagingBackendUrl = 'https://api.octune.tech';
+const _productionBackendUrl = 'https://octune-api.vercel.app';
 
 /// Centralized HTTP client for all backend communication.
 ///
 /// Uses an explicit `OCTUNE_API_URL` override when provided, otherwise uses the
-/// shared staging backend for every platform and build mode.
+/// production backend for every platform and build mode.
 class ApiClient {
   final Dio _dio;
   final List<String> _baseUrls;
@@ -37,7 +37,7 @@ class ApiClient {
     const configuredUrl = String.fromEnvironment('OCTUNE_API_URL');
     if (configuredUrl.isNotEmpty) return [_normalizeBaseUrl(configuredUrl)];
 
-    return [_stagingBackendUrl];
+    return [_productionBackendUrl];
   }
 
   static String _normalizeBaseUrl(String url) {

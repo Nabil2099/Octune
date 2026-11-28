@@ -6,9 +6,13 @@ import os
 from pathlib import Path
 from tempfile import gettempdir
 
-FASTEMBED_CACHE_DIR = os.environ.get(
-    "FASTEMBED_CACHE_DIR", str(Path(gettempdir()) / "fastembed")
-)
+if os.environ.get("VERCEL") == "1":
+    FASTEMBED_CACHE_DIR = "/tmp/fastembed"
+    os.environ.setdefault("HF_HOME", "/tmp/fastembed/huggingface")
+else:
+    FASTEMBED_CACHE_DIR = os.environ.get(
+        "FASTEMBED_CACHE_DIR", str(Path(gettempdir()) / "fastembed")
+    )
 
 # ytmusicapi search defaults
 DEFAULT_SEARCH_LIMIT: int = 20

@@ -1,0 +1,18 @@
+# Deploy from backend/. Flutter files live outside the deployment root.
+**/__pycache__/
+**/*.py[cod]
+**/.cache/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.venv/
+**/venv/
+**/.env
+**/.env.*
+**/fastembed/
+**/models--*/
+**/*.onnx
+tests/
+.dockerignore
+Dockerfile
+README_DEPLOY.md
