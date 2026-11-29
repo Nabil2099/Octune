@@ -26,6 +26,8 @@ class AppColors {
   static const accentGradientEnd = Color(0xFF6FA9C3);
   static const glowRaspberry = Color(0x66D16A82);
   static const glowAqua = Color(0x554BADD0);
+  static const biolumCyan = Color(0xFF00FFCC);
+  static const biolumAqua = Color(0xFF00BFFF);
 
   // Semantic text
   static const textMuted = Color(0xFF9FB8C5);

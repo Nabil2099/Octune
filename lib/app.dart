@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 
+bool get isDevicePreviewEnabled =>
+    kDebugMode && (kIsWeb || defaultTargetPlatform == TargetPlatform.linux);
+
 class OctuneApp extends StatelessWidget {
   const OctuneApp({super.key});
 
@@ -16,8 +19,8 @@ class OctuneApp extends StatelessWidget {
       themeMode: ThemeMode.dark,
       routerConfig: router,
       debugShowCheckedModeBanner: false,
-      locale: kDebugMode && kIsWeb ? DevicePreview.locale(context) : null,
-      builder: kDebugMode && kIsWeb ? DevicePreview.appBuilder : null,
+      locale: isDevicePreviewEnabled ? DevicePreview.locale(context) : null,
+      builder: isDevicePreviewEnabled ? DevicePreview.appBuilder : null,
     );
   }
 }

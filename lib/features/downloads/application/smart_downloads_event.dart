@@ -53,6 +53,12 @@ final class CachedSongRemovalRequested extends CacheCommand {
   final Song song;
 }
 
+final class CachedSongsRemovalRequested extends CacheCommand {
+  CachedSongsRemovalRequested(List<Song> songs)
+    : songs = List.unmodifiable(songs);
+  final List<Song> songs;
+}
+
 final class CacheLimitChanged extends CacheCommand {
   CacheLimitChanged(this.bytes);
   final int bytes;

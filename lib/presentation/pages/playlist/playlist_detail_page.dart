@@ -6,26 +6,24 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/state/command_result.dart';
 import '../../../core/state/load_state.dart';
-import '../../../core/theme/app_colors.dart';
 import '../../../data/local/database/song_entity.dart';
-import '../../../data/models/smart_playlist.dart';
 import '../../../data/models/song.dart';
 import '../../../data/repositories/playlist_repository.dart';
 import '../../../features/audio/application/player_bloc.dart';
 import '../../../features/audio/application/player_event.dart';
 import '../../../features/downloads/application/smart_downloads_bloc.dart';
 import '../../../features/downloads/application/smart_downloads_event.dart';
-import '../../../features/downloads/application/smart_downloads_state.dart';
-import '../../../features/library/application/library_bloc.dart';
-import '../../../features/library/application/library_state.dart';
 import '../../../features/playlists/application/playlists_bloc.dart';
 import '../../../features/playlists/application/playlists_event.dart';
 import '../../../features/playlists/application/playlists_state.dart';
-import '../../../features/search/application/search_bloc.dart';
-import '../../../features/search/application/search_event.dart';
-import '../../../features/search/application/search_state.dart';
-import '../../../services/cache/youtube_cache_service.dart';
-import '../../widgets/song_artwork.dart';
+import '../../widgets/playlist_dialogs.dart';
+import 'widgets/add_songs_sheet.dart';
+import 'widgets/playlist_header.dart';
+import 'widgets/playlist_search_and_empty.dart';
+import 'widgets/playlist_song_tile.dart';
+
+const _searchVisibilityThreshold = 12;
+const _miniPlayerBottomClearance = 120.0;
 
 class PlaylistDetailPage extends StatefulWidget {
   const PlaylistDetailPage({super.key, required this.id});
@@ -66,6 +64,48 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     }
   }
 
+  Future<void> _renamePlaylist(int playlistId, String currentName) async {
+    final next = await showPlaylistNameDialog(
+      context,
+      title: 'Rename Playlist',
+      confirmLabel: 'Save',
+      initialValue: currentName,
+    );
+    final newName = (next ?? '').trim();
+    if (newName.isEmpty || !mounted) return;
+    await context.read<PlaylistsBloc>().dispatch(
+      PlaylistRenamed(playlistId, newName),
+    );
+  }
+
+  Future<void> _deletePlaylist(int playlistId) async {
+    await context.read<PlaylistsBloc>().dispatch(PlaylistDeleted(playlistId));
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _openAddSongsSheet(int playlistId) async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.75,
+          minChildSize: 0.4,
+          maxChildSize: 0.95,
+          builder: (context, scrollController) {
+            return AddSongsSheet(
+              playlistId: playlistId,
+              scrollController: scrollController,
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final playlistId = int.tryParse(widget.id);
@@ -81,13 +121,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
       selector: (state) => state.detail(playlistId),
       builder: (context, playlistAsync) {
         final isSystem = playlistAsync.value?.playlist.isSystem ?? false;
-        final downloadableSongs =
-            playlistAsync.value?.songs
-                .map((song) => song.toSong())
-                .where((song) => song.isYoutube)
-                .toList() ??
-            const <Song>[];
-        final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
 
         return Scaffold(
           appBar: AppBar(
@@ -95,48 +128,15 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
             actions: [
               if (!isSystem) ...[
                 IconButton(
-                  onPressed: () async {
-                    final current = playlistAsync.value?.playlist.name ?? '';
-                    final controller = TextEditingController(text: current);
-                    final next = await showDialog<String>(
-                      context: context,
-                      builder:
-                          (context) => AlertDialog(
-                            title: const Text('Rename Playlist'),
-                            content: TextField(controller: controller),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.of(context).pop(),
-                                child: const Text('Cancel'),
-                              ),
-                              FilledButton(
-                                onPressed:
-                                    () => Navigator.of(
-                                      context,
-                                    ).pop(controller.text.trim()),
-                                child: const Text('Save'),
-                              ),
-                            ],
-                          ),
-                    );
-
-                    final newName = (next ?? '').trim();
-                    if (newName.isEmpty || !context.mounted) return;
-                    await context.read<PlaylistsBloc>().dispatch(
-                      PlaylistRenamed(playlistId, newName),
-                    );
-                  },
+                  onPressed:
+                      () => _renamePlaylist(
+                        playlistId,
+                        playlistAsync.value?.playlist.name ?? '',
+                      ),
                   icon: const Icon(Icons.edit_rounded),
                 ),
                 IconButton(
-                  onPressed: () async {
-                    await context.read<PlaylistsBloc>().dispatch(
-                      PlaylistDeleted(playlistId),
-                    );
-                    if (context.mounted) {
-                      Navigator.of(context).pop();
-                    }
-                  },
+                  onPressed: () => _deletePlaylist(playlistId),
                   icon: const Icon(Icons.delete_outline_rounded),
                 ),
               ],
@@ -146,28 +146,7 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               isSystem
                   ? null
                   : FloatingActionButton.extended(
-                    onPressed: () async {
-                      if (!context.mounted) return;
-                      await showModalBottomSheet<void>(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        builder: (context) {
-                          return DraggableScrollableSheet(
-                            expand: false,
-                            initialChildSize: 0.75,
-                            minChildSize: 0.4,
-                            maxChildSize: 0.95,
-                            builder: (context, scrollController) {
-                              return _AddSongsSheet(
-                                playlistId: playlistId,
-                                scrollController: scrollController,
-                              );
-                            },
-                          );
-                        },
-                      );
-                    },
+                    onPressed: () => _openAddSongsSheet(playlistId),
                     icon: const Icon(Icons.playlist_add_rounded),
                     label: const Text('Add Songs'),
                   ),
@@ -182,37 +161,44 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
               }
 
               final songs = [...state.songs];
-              final isSystem = state.playlist.isSystem;
+              final isSystemPlaylist = state.playlist.isSystem;
               _syncOptimisticSongs(playlistId, songs);
-              final allSongs = _optimisticSongs ?? songs;
+              final allEntities = _optimisticSongs ?? songs;
+              final allSongModels =
+                  allEntities.map((entity) => entity.toSong()).toList();
+              final downloadableSongs =
+                  allSongModels.where((song) => song.isYoutube).toList();
+              final canDownload = downloadableSongs.isNotEmpty && !kIsWeb;
+
               final filter = _filterController.text.trim().toLowerCase();
-              final visibleSongs =
-                  filter.isEmpty
-                      ? allSongs
-                      : allSongs.where((song) {
-                        final model = song.toSong();
-                        return model.title.toLowerCase().contains(filter) ||
-                            model.artist.toLowerCase().contains(filter) ||
-                            model.album.toLowerCase().contains(filter);
-                      }).toList();
               final isFiltering = filter.isNotEmpty;
+              final visibleIndices = <int>[];
+              for (var i = 0; i < allSongModels.length; i++) {
+                final model = allSongModels[i];
+                if (!isFiltering ||
+                    model.title.toLowerCase().contains(filter) ||
+                    model.artist.toLowerCase().contains(filter) ||
+                    model.album.toLowerCase().contains(filter)) {
+                  visibleIndices.add(i);
+                }
+              }
 
               return CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(
-                    child: _PlaylistHeader(
+                    child: PlaylistHeader(
                       name: state.playlist.name,
-                      songs: allSongs.map((song) => song.toSong()).toList(),
+                      songs: allSongModels,
                       downloadableSongs: downloadableSongs,
                       canDownload: canDownload,
                       onPlayAll:
-                          allSongs.isEmpty
+                          allSongModels.isEmpty
                               ? null
-                              : () => _playAll(allSongs, shuffle: false),
+                              : () => _playAll(allSongModels, shuffle: false),
                       onShuffle:
-                          allSongs.isEmpty
+                          allSongModels.isEmpty
                               ? null
-                              : () => _playAll(allSongs, shuffle: true),
+                              : () => _playAll(allSongModels, shuffle: true),
                       onDownload:
                           canDownload
                               ? () => _downloadPlaylist(
@@ -222,12 +208,13 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                               : null,
                     ),
                   ),
-                  if (allSongs.length >= 12 || isFiltering)
+                  if (allEntities.length >= _searchVisibilityThreshold ||
+                      isFiltering)
                     SliverToBoxAdapter(
-                      child: _PlaylistSearchField(
+                      child: PlaylistSearchField(
                         controller: _filterController,
-                        resultCount: visibleSongs.length,
-                        totalCount: allSongs.length,
+                        resultCount: visibleIndices.length,
+                        totalCount: allEntities.length,
                         onChanged: (_) => setState(() {}),
                         onClear:
                             isFiltering
@@ -238,90 +225,118 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
                                 : null,
                       ),
                     ),
-                  if (allSongs.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: _EmptyPlaylistState(isSystem: isSystem),
-                    )
-                  else if (visibleSongs.isEmpty)
-                    const SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: _EmptyFilterState(),
-                    )
-                  else if (isSystem)
-                    SliverList.builder(
-                      itemCount: visibleSongs.length,
-                      itemBuilder: (context, index) {
-                        final song = visibleSongs[index];
-                        return _PlaylistSongTile(
-                          song: song,
-                          songs: allSongs,
-                          surfaceId: 'playlist:$playlistId',
-                        );
-                      },
-                    )
-                  else if (isFiltering)
-                    SliverList.builder(
-                      itemCount: visibleSongs.length,
-                      itemBuilder: (context, index) {
-                        final song = visibleSongs[index];
-                        return Dismissible(
-                          key: ValueKey('filtered-playlist-song-${song.id}'),
-                          direction: DismissDirection.endToStart,
-                          background: const _RemoveSongBackground(),
-                          onDismissed:
-                              (_) => _removeWithUndo(
-                                playlistId: playlistId,
-                                song: song,
-                                currentSongs: allSongs,
-                              ),
-                          child: _PlaylistSongTile(
-                            song: song,
-                            songs: allSongs,
-                            surfaceId: 'playlist:$playlistId',
-                          ),
-                        );
-                      },
-                    )
-                  else
-                    SliverReorderableList(
-                      itemCount: allSongs.length,
-                      onReorderItem:
-                          (oldIndex, newIndex) => _reorderOptimistically(
-                            playlistId: playlistId,
-                            oldIndex: oldIndex,
-                            newIndex: newIndex,
-                            currentSongs: allSongs,
-                          ),
-                      itemBuilder: (context, index) {
-                        final song = allSongs[index];
-                        return Dismissible(
-                          key: ValueKey('playlist-song-${song.id}'),
-                          direction: DismissDirection.endToStart,
-                          background: const _RemoveSongBackground(),
-                          onDismissed:
-                              (_) => _removeWithUndo(
-                                playlistId: playlistId,
-                                song: song,
-                                currentSongs: allSongs,
-                              ),
-                          child: ReorderableDragStartListener(
-                            key: ValueKey('song-${song.id}'),
-                            index: index,
-                            child: _PlaylistSongTile(
-                              song: song,
-                              songs: allSongs,
-                              surfaceId: 'playlist:$playlistId',
-                              showDragHandle: true,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 120)),
+                  _buildSongsSliver(
+                    playlistId: playlistId,
+                    isSystem: isSystemPlaylist,
+                    isFiltering: isFiltering,
+                    allEntities: allEntities,
+                    allSongModels: allSongModels,
+                    visibleIndices: visibleIndices,
+                  ),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: _miniPlayerBottomClearance),
+                  ),
                 ],
               );
             },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSongsSliver({
+    required int playlistId,
+    required bool isSystem,
+    required bool isFiltering,
+    required List<SongEntity> allEntities,
+    required List<Song> allSongModels,
+    required List<int> visibleIndices,
+  }) {
+    if (allEntities.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: PlaylistEmptyState.emptyPlaylist(isSystem: isSystem),
+      );
+    }
+    if (visibleIndices.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: PlaylistEmptyState.noMatches(),
+      );
+    }
+    final surfaceId = 'playlist:$playlistId';
+    if (isSystem) {
+      return SliverList.builder(
+        itemCount: visibleIndices.length,
+        itemBuilder: (context, idx) {
+          final songIdx = visibleIndices[idx];
+          return PlaylistSongTile(
+            songEntity: allEntities[songIdx],
+            song: allSongModels[songIdx],
+            queue: allSongModels,
+            surfaceId: surfaceId,
+          );
+        },
+      );
+    }
+    if (isFiltering) {
+      return SliverList.builder(
+        itemCount: visibleIndices.length,
+        itemBuilder: (context, idx) {
+          final songIdx = visibleIndices[idx];
+          final entity = allEntities[songIdx];
+          return Dismissible(
+            key: ValueKey('filtered-playlist-song-${entity.id}'),
+            direction: DismissDirection.endToStart,
+            background: const RemoveSongBackground(),
+            onDismissed:
+                (_) => _removeWithUndo(
+                  playlistId: playlistId,
+                  song: entity,
+                  currentSongs: allEntities,
+                ),
+            child: PlaylistSongTile(
+              songEntity: entity,
+              song: allSongModels[songIdx],
+              queue: allSongModels,
+              surfaceId: surfaceId,
+            ),
+          );
+        },
+      );
+    }
+    return SliverReorderableList(
+      itemCount: allEntities.length,
+      onReorderItem:
+          (oldIndex, newIndex) => _reorderOptimistically(
+            playlistId: playlistId,
+            oldIndex: oldIndex,
+            newIndex: newIndex,
+            currentSongs: allEntities,
+          ),
+      itemBuilder: (context, index) {
+        final entity = allEntities[index];
+        return Dismissible(
+          key: ValueKey('playlist-song-${entity.id}'),
+          direction: DismissDirection.endToStart,
+          background: const RemoveSongBackground(),
+          onDismissed:
+              (_) => _removeWithUndo(
+                playlistId: playlistId,
+                song: entity,
+                currentSongs: allEntities,
+              ),
+          child: ReorderableDragStartListener(
+            key: ValueKey('song-${entity.id}'),
+            index: index,
+            child: PlaylistSongTile(
+              songEntity: entity,
+              song: allSongModels[index],
+              queue: allSongModels,
+              surfaceId: surfaceId,
+              showDragHandle: true,
+            ),
           ),
         );
       },
@@ -370,8 +385,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
       await context.read<PlaylistsBloc>().dispatch(
         PlaylistReordered(playlistId, mutable.map((e) => e.id).toList()),
       );
-      if (!mounted) return;
-      context.read<PlaylistsBloc>().add(PlaylistDetailsRequested(playlistId));
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticSongs = previous);
@@ -424,8 +437,6 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
       await context.read<PlaylistsBloc>().dispatch(
         PlaylistSongRemoved(playlistId, song.id),
       );
-      if (!mounted) return;
-      context.read<PlaylistsBloc>().add(PlaylistDetailsRequested(playlistId));
     } catch (_) {
       if (!mounted) return;
       setState(() => _optimisticSongs = previous);
@@ -437,9 +448,9 @@ class _PlaylistDetailPageState extends State<PlaylistDetailPage> {
     }
   }
 
-  void _playAll(List<SongEntity> songs, {required bool shuffle}) {
+  void _playAll(List<Song> songs, {required bool shuffle}) {
     if (songs.isEmpty) return;
-    final queue = songs.map((song) => song.toSong()).toList();
+    final queue = [...songs];
     if (shuffle) queue.shuffle();
     context.read<PlayerBloc>().add(PlaySongRequested(queue.first, queue));
   }
@@ -466,843 +477,3 @@ void _showSnack(BuildContext context, String message) {
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
 }
-
-class _PlaylistHeader extends StatelessWidget {
-  const _PlaylistHeader({
-    required this.name,
-    required this.songs,
-    required this.downloadableSongs,
-    required this.canDownload,
-    required this.onPlayAll,
-    required this.onShuffle,
-    required this.onDownload,
-  });
-
-  final String name;
-  final List<Song> songs;
-  final List<Song> downloadableSongs;
-  final bool canDownload;
-  final VoidCallback? onPlayAll;
-  final VoidCallback? onShuffle;
-  final VoidCallback? onDownload;
-
-  @override
-  Widget build(BuildContext context) {
-    final youtubeCount = songs.where((song) => song.isYoutube).length;
-    final localCount = songs.length - youtubeCount;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceGlass.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppColors.borderSubtle),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _PlaylistCoverPreview(songs: songs),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          style: Theme.of(context).textTheme.headlineSmall
-                              ?.copyWith(fontWeight: FontWeight.w900),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _playlistSubtitle(
-                            songs.length,
-                            localCount,
-                            youtubeCount,
-                          ),
-                          style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (canDownload) ...[
-                const SizedBox(height: 14),
-                _SyncToDeepCacheSwitch(
-                  songs: downloadableSongs,
-                  playlistName: name,
-                ),
-              ],
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: onPlayAll,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text('Play all'),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: onShuffle,
-                    icon: const Icon(Icons.shuffle_rounded),
-                    label: const Text('Shuffle'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: onDownload,
-                    icon: const Icon(Icons.download_rounded),
-                    label: Text(kIsWeb ? 'Download unavailable' : 'Download'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _playlistSubtitle(int total, int local, int youtube) {
-    if (total == 0) return 'No songs yet';
-    final parts = [
-      '$total ${total == 1 ? 'song' : 'songs'}',
-      if (local > 0) '$local local',
-      if (youtube > 0) '$youtube YouTube',
-    ];
-    return parts.join(' - ');
-  }
-}
-
-class _PlaylistSearchField extends StatelessWidget {
-  const _PlaylistSearchField({
-    required this.controller,
-    required this.resultCount,
-    required this.totalCount,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final TextEditingController controller;
-  final int resultCount;
-  final int totalCount;
-  final ValueChanged<String> onChanged;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final filtering = controller.text.trim().isNotEmpty;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: TextField(
-        controller: controller,
-        onChanged: onChanged,
-        textInputAction: TextInputAction.search,
-        decoration: InputDecoration(
-          prefixIcon: const Icon(Icons.search_rounded),
-          suffixIcon:
-              onClear == null
-                  ? null
-                  : IconButton(
-                    tooltip: 'Clear playlist search',
-                    onPressed: onClear,
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-          hintText: 'Search this playlist',
-          helperText:
-              filtering
-                  ? '$resultCount of $totalCount songs. Reorder is disabled while filtering.'
-                  : null,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyFilterState extends StatelessWidget {
-  const _EmptyFilterState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.search_off_rounded,
-              size: 44,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'No playlist matches',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Try a different title, artist, or album.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textMuted),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PlaylistCoverPreview extends StatelessWidget {
-  const _PlaylistCoverPreview({required this.songs});
-
-  final List<Song> songs;
-
-  @override
-  Widget build(BuildContext context) {
-    final previewSongs = songs.take(4).toList();
-    return SizedBox.square(
-      dimension: 84,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: AppColors.surfaceContainer.withValues(alpha: 0.7),
-          ),
-          child:
-              previewSongs.isEmpty
-                  ? const Icon(
-                    Icons.queue_music_rounded,
-                    color: AppColors.textMuted,
-                    size: 34,
-                  )
-                  : GridView.builder(
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.zero,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                        ),
-                    itemCount: previewSongs.length == 1 ? 1 : 4,
-                    itemBuilder: (context, index) {
-                      final song = previewSongs[index % previewSongs.length];
-                      return SongArtwork(
-                        imageUrl: song.thumbnailUrl,
-                        isYoutube: song.isYoutube,
-                        size: 42,
-                      );
-                    },
-                  ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyPlaylistState extends StatelessWidget {
-  const _EmptyPlaylistState({required this.isSystem});
-
-  final bool isSystem;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.playlist_add_rounded,
-              size: 44,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              isSystem ? 'No songs found' : 'Build this playlist',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              isSystem
-                  ? 'Songs will appear here when your library is available.'
-                  : 'Tap Add Songs to search your library and YouTube Music.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.textMuted),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RemoveSongBackground extends StatelessWidget {
-  const _RemoveSongBackground();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      padding: const EdgeInsets.only(right: 18),
-      alignment: Alignment.centerRight,
-      decoration: BoxDecoration(
-        color: AppColors.raspberry.withValues(alpha: 0.88),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
-    );
-  }
-}
-
-class _PlaylistSongTile extends StatelessWidget {
-  const _PlaylistSongTile({
-    required this.song,
-    required this.songs,
-    this.surfaceId,
-    this.showDragHandle = false,
-  });
-
-  final SongEntity song;
-  final List<SongEntity> songs;
-  final String? surfaceId;
-  final bool showDragHandle;
-
-  @override
-  Widget build(BuildContext context) {
-    final songModel = song.toSong();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      child: Material(
-        color: AppColors.surfaceGlass.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppColors.borderSubtle),
-          ),
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: _WaterFillingThumbnail(song: song, size: 48),
-            title: Text(
-              songModel.title,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                songModel.artist,
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textMuted,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            trailing:
-                showDragHandle
-                    ? const Icon(
-                      Icons.drag_handle_rounded,
-                      color: AppColors.textMuted,
-                      size: 20,
-                    )
-                    : null,
-            onTap: () {
-              final queue = songs.map((e) => e.toSong()).toList();
-              context.read<PlayerBloc>().add(
-                PlaySongRequested(songModel, queue, surfaceId: surfaceId),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WaterFillingThumbnail extends StatelessWidget {
-  const _WaterFillingThumbnail({required this.song, required this.size});
-
-  final SongEntity song;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocSelector<
-      SmartDownloadsBloc,
-      SmartDownloadsState,
-      YoutubeDownloadState?
-    >(
-      selector: (state) => state.progress.value,
-      builder: (context, downloadState) {
-        final isDownloadingThis =
-            downloadState != null &&
-            downloadState.isActive &&
-            downloadState.activeTitle == song.title;
-
-        double fillRatio = 0.0;
-        bool isQueued = false;
-        bool isCached = false;
-
-        if (song.cacheStatus == SongCacheStatus.cached) {
-          fillRatio = 1.0;
-          isCached = true;
-        } else if (song.cacheStatus == SongCacheStatus.downloading) {
-          fillRatio = isDownloadingThis ? downloadState.activeProgress : 0.15;
-        } else if (song.cacheStatus == SongCacheStatus.queued) {
-          fillRatio = 0.05;
-          isQueued = true;
-        }
-
-        return Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color:
-                  (isDownloadingThis || isQueued)
-                      ? const Color(0xFF00FFCC).withValues(alpha: 0.5)
-                      : Colors.transparent,
-              width: 1.2,
-            ),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(9),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: SongArtwork(
-                    imageUrl: song.thumbnailUrl,
-                    isYoutube: song.isYoutube,
-                    size: size,
-                  ),
-                ),
-                if (fillRatio > 0)
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 600),
-                    curve: Curves.easeOutCubic,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: size * fillRatio,
-                    child: Container(
-                      color: const Color(0xFF00BFFF).withValues(alpha: 0.36),
-                      child:
-                          isDownloadingThis
-                              ? const LinearProgressIndicator(
-                                minHeight: 1.5,
-                                backgroundColor: Colors.transparent,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  Color(0xFF00FFCC),
-                                ),
-                              )
-                              : null,
-                    ),
-                  ),
-                if (isCached)
-                  Positioned(
-                    right: 4,
-                    bottom: 4,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween<double>(begin: 0.0, end: 1.0),
-                      duration: const Duration(milliseconds: 600),
-                      curve: Curves.elasticOut,
-                      builder: (context, scale, child) {
-                        return Transform.scale(scale: scale, child: child);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF00FFCC),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check,
-                          size: 8,
-                          color: Colors.black,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (isQueued)
-                  Positioned(
-                    right: 4,
-                    bottom: 4,
-                    child: const Icon(
-                      Icons.hourglass_bottom_rounded,
-                      size: 10,
-                      color: Color(0xFF00BFFF),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SyncToDeepCacheSwitch extends StatelessWidget {
-  const _SyncToDeepCacheSwitch({
-    required this.songs,
-    required this.playlistName,
-  });
-
-  final List<Song> songs;
-  final String playlistName;
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocSelector<
-      SmartDownloadsBloc,
-      SmartDownloadsState,
-      YoutubeDownloadState?
-    >(
-      selector: (state) => state.progress.value,
-      builder: (context, downloadState) {
-        final isSyncing =
-            downloadState != null &&
-            downloadState.isActive &&
-            downloadState.sourceName == playlistName;
-
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Sync Offline',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textMuted,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Switch(
-              value: isSyncing,
-              activeTrackColor: const Color(0xFF00FFCC).withValues(alpha: 0.5),
-              activeThumbColor: const Color(0xFF00FFCC),
-              onChanged: (active) async {
-                final messenger = ScaffoldMessenger.of(context);
-                final theme = Theme.of(context);
-                final downloads = context.read<SmartDownloadsBloc>();
-                if (active) {
-                  await downloads.dispatch(
-                    DownloadSongsRequested(songs, sourceName: playlistName),
-                  );
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text('Offline sync queued for "$playlistName".'),
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: theme.colorScheme.primary,
-                    ),
-                  );
-                } else {
-                  for (final song in songs) {
-                    await downloads.dispatch(CachedSongRemovalRequested(song));
-                  }
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text('Removed playlist offline sync cache.'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                }
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-// ─── Add Songs Bottom Sheet ─────────────────────────────────────────────
-
-class _AddSongsSheet extends StatefulWidget {
-  const _AddSongsSheet({
-    required this.playlistId,
-    required this.scrollController,
-  });
-
-  final int playlistId;
-  final ScrollController scrollController;
-
-  @override
-  State<_AddSongsSheet> createState() => _AddSongsSheetState();
-}
-
-class _AddSongsSheetState extends State<_AddSongsSheet> {
-  final _searchController = TextEditingController();
-  final _addedIds = <String>{}; // Track songs added this session for feedback
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocSelector<SearchBloc, SearchState, LoadState<SearchResults>>(
-      selector: (state) => state.playlistAdd,
-      builder: (context, searchState) {
-        return BlocSelector<LibraryBloc, LibraryState, LoadState<List<Song>>>(
-          selector: (state) => state.songs,
-          builder: (context, localSongsAsync) {
-            return Column(
-              children: [
-                // ── Handle ──
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    margin: const EdgeInsets.only(top: 12, bottom: 8),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.3),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: Text(
-                    'Add Songs',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                // ── Search bar ──
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                  child: TextField(
-                    controller: _searchController,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (value) {
-                      context.read<SearchBloc>().add(
-                        SearchRequested(SearchScope.playlistAdd, value),
-                      );
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Search local library + YouTube',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: IconButton(
-                        onPressed: () {
-                          _searchController.clear();
-                          context.read<SearchBloc>().add(
-                            SearchRequested(SearchScope.playlistAdd, ''),
-                          );
-                        },
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                // ── Results ──
-                Expanded(
-                  child: _buildResults(context, searchState, localSongsAsync),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildResults(
-    BuildContext context,
-    LoadState<SearchResults> searchState,
-    LoadState<List<Song>> localSongsAsync,
-  ) {
-    final hasQuery = _searchController.text.trim().isNotEmpty;
-
-    if (!hasQuery) {
-      // Show all local songs when no search is active
-      return localSongsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-        data: (songs) {
-          if (songs.isEmpty) {
-            return const Center(
-              child: Text('No local songs. Sync your library first.'),
-            );
-          }
-          return ListView.builder(
-            controller: widget.scrollController,
-            itemCount: songs.length,
-            itemBuilder: (context, index) => _buildSongItem(songs[index]),
-          );
-        },
-      );
-    }
-
-    // Search mode
-    return searchState.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text('Search failed: $e')),
-      data: (results) {
-        if (results.local.isEmpty && results.youtube.isEmpty) {
-          return const Center(child: Text('No results found.'));
-        }
-
-        final allSongs = <_SectionItem>[];
-
-        if (results.local.isNotEmpty) {
-          allSongs.add(const _SectionItem.header('Local'));
-          for (final song in results.local) {
-            allSongs.add(_SectionItem.song(song));
-          }
-        }
-        if (results.youtube.isNotEmpty) {
-          allSongs.add(const _SectionItem.header('YouTube Music'));
-          for (final song in results.youtube) {
-            allSongs.add(_SectionItem.song(song));
-          }
-        }
-
-        return ListView.builder(
-          controller: widget.scrollController,
-          itemCount: allSongs.length,
-          itemBuilder: (context, index) {
-            final item = allSongs[index];
-            if (item.isHeader) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
-                child: Text(
-                  item.headerTitle!,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              );
-            }
-            return _buildSongItem(item.song!);
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildSongItem(Song song) {
-    final identity = songIdentity(song);
-    final isAdded = _addedIds.contains(identity);
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      leading: _buildLeading(song),
-      title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${song.artist} • ${song.album}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing:
-          isAdded
-              ? const Icon(Icons.check_circle_rounded, color: Colors.green)
-              : IconButton(
-                icon: const Icon(Icons.add_circle_outline_rounded),
-                onPressed: () => _addSong(song),
-              ),
-    );
-  }
-
-  Widget _buildLeading(Song song) {
-    return SongArtwork(imageUrl: song.thumbnailUrl, isYoutube: song.isYoutube);
-  }
-
-  Future<void> _addSong(Song song) async {
-    final identity = songIdentity(song);
-    final playlist = await context.read<PlaylistRepository>().getById(
-      widget.playlistId,
-    );
-    final hasDuplicate =
-        playlist?.songs
-            .map((entity) => songIdentity(entity.toSong()))
-            .contains(identity) ??
-        false;
-    var allowDuplicate = false;
-    if (hasDuplicate && mounted) {
-      final action = await showDialog<_DuplicateSongAction>(
-        context: context,
-        builder:
-            (context) => AlertDialog(
-              title: const Text('Song already in playlist'),
-              content: Text(
-                '"${song.title}" looks like it is already in this playlist.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed:
-                      () =>
-                          Navigator.of(context).pop(_DuplicateSongAction.skip),
-                  child: const Text('Skip duplicate'),
-                ),
-                FilledButton(
-                  onPressed:
-                      () => Navigator.of(
-                        context,
-                      ).pop(_DuplicateSongAction.addAnyway),
-                  child: const Text('Add anyway'),
-                ),
-              ],
-            ),
-      );
-      if (action != _DuplicateSongAction.addAnyway) return;
-      allowDuplicate = true;
-    }
-
-    if (!mounted) return;
-    await context.read<PlaylistsBloc>().dispatch(
-      PlaylistSongAdded(
-        widget.playlistId,
-        song,
-        allowDuplicate: allowDuplicate,
-      ),
-    );
-
-    if (mounted) {
-      setState(() => _addedIds.add(identity));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Added "${song.title}"'),
-          duration: const Duration(seconds: 1),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-}
-
-// ── Helper for mixed section list ───────────────────────────────────────
-
-class _SectionItem {
-  final bool isHeader;
-  final String? headerTitle;
-  final Song? song;
-
-  const _SectionItem.header(this.headerTitle) : isHeader = true, song = null;
-  const _SectionItem.song(this.song) : isHeader = false, headerTitle = null;
-}
-
-enum _DuplicateSongAction { skip, addAnyway }
