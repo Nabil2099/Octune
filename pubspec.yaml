@@ -43,6 +43,8 @@ dependencies:
   google_fonts: ^8.0.2
   dio: ^5.7.0
   device_preview: ^1.2.0
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_linux: ^1.2.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

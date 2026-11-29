@@ -14,7 +14,17 @@ import '../../data/models/song.dart';
 import '../../data/repositories/song_repository.dart';
 import '../../features/audio/infrastructure/youtube_stream_resolver.dart';
 
+const youtubeCacheLimit250Mb = 250 * 1024 * 1024;
 const defaultYoutubeCacheLimitBytes = 1024 * 1024 * 1024;
+const youtubeCacheLimit2Gb = 2 * 1024 * 1024 * 1024;
+const youtubeCacheLimit5Gb = 5 * 1024 * 1024 * 1024;
+
+const youtubeCacheLimitPresets = <({String label, int bytes})>[
+  (label: '250 MB', bytes: youtubeCacheLimit250Mb),
+  (label: '1 GB', bytes: defaultYoutubeCacheLimitBytes),
+  (label: '2 GB', bytes: youtubeCacheLimit2Gb),
+  (label: '5 GB', bytes: youtubeCacheLimit5Gb),
+];
 
 class YoutubeCacheStats {
   const YoutubeCacheStats({

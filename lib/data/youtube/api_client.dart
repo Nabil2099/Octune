@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'api_exception.dart';
 
 const _productionBackendUrl = 'https://octune-api.vercel.app';
+const defaultApiConnectTimeout = Duration(seconds: 15);
+const defaultApiSendTimeout = Duration(seconds: 15);
+const defaultApiReceiveTimeout = Duration(seconds: 30);
 
 /// Centralized HTTP client for all backend communication.
 ///
@@ -12,20 +15,25 @@ const _productionBackendUrl = 'https://octune-api.vercel.app';
 class ApiClient {
   final Dio _dio;
   final List<String> _baseUrls;
+  final Duration _retryDelay;
   String? _lastSuccessfulBaseUrl;
 
-  ApiClient({Dio? dio, List<String>? baseUrls})
-    : _dio = dio ?? _createDio(),
-      _baseUrls = baseUrls ?? _resolveBaseUrls();
+  ApiClient({
+    Dio? dio,
+    List<String>? baseUrls,
+    Duration retryDelay = const Duration(milliseconds: 500),
+  }) : _dio = dio ?? _createDio(),
+       _baseUrls = baseUrls ?? _resolveBaseUrls(),
+       _retryDelay = retryDelay;
 
   // ── Factory ──────────────────────────────────────────────────────────
 
   static Dio _createDio() {
     final dio = Dio(
       BaseOptions(
-        connectTimeout: const Duration(seconds: 3),
-        sendTimeout: kIsWeb ? null : const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 30),
+        connectTimeout: defaultApiConnectTimeout,
+        sendTimeout: kIsWeb ? null : defaultApiSendTimeout,
+        receiveTimeout: defaultApiReceiveTimeout,
         responseType: ResponseType.json,
       ),
     );
@@ -112,45 +120,58 @@ class ApiClient {
     DioException? lastNetworkError;
     final totalWatch = Stopwatch()..start();
     var attempts = 0;
+    final maxAttemptsPerBaseUrl = method == 'GET' ? 2 : 1;
 
     final baseUrls = _orderedBaseUrls();
     for (var index = 0; index < baseUrls.length; index++) {
       final baseUrl = baseUrls[index];
-      attempts++;
-      final attemptWatch = Stopwatch()..start();
-      try {
-        final response = await request(baseUrl);
-        _lastSuccessfulBaseUrl = baseUrl;
-        _debugLogRequest(
-          method: method,
-          path: path,
-          baseUrl: baseUrl,
-          success: true,
-          attempts: attempts,
-          attemptMs: attemptWatch.elapsedMilliseconds,
-          totalMs: totalWatch.elapsedMilliseconds,
-          statusCode: response.statusCode,
-        );
-        return response.data;
-      } on DioException catch (e) {
-        final shouldFallback =
-            _shouldTryNextBaseUrl(e) && index < baseUrls.length - 1;
-        _debugLogRequest(
-          method: method,
-          path: path,
-          baseUrl: baseUrl,
-          success: false,
-          attempts: attempts,
-          attemptMs: attemptWatch.elapsedMilliseconds,
-          totalMs: totalWatch.elapsedMilliseconds,
-          statusCode: e.response?.statusCode,
-          error: e.type.name,
-          willFallback: shouldFallback,
-        );
-        if (!shouldFallback) {
-          throw _mapDioError(e, attemptedBaseUrls: baseUrls);
+      for (var hostAttempt = 0; hostAttempt < maxAttemptsPerBaseUrl; hostAttempt++) {
+        attempts++;
+        final attemptWatch = Stopwatch()..start();
+        try {
+          final response = await request(baseUrl);
+          _lastSuccessfulBaseUrl = baseUrl;
+          _debugLogRequest(
+            method: method,
+            path: path,
+            baseUrl: baseUrl,
+            success: true,
+            attempts: attempts,
+            attemptMs: attemptWatch.elapsedMilliseconds,
+            totalMs: totalWatch.elapsedMilliseconds,
+            statusCode: response.statusCode,
+          );
+          return response.data;
+        } on DioException catch (e) {
+          final canRetrySameHost =
+              _shouldTryNextBaseUrl(e) &&
+              hostAttempt + 1 < maxAttemptsPerBaseUrl;
+          final shouldFallback =
+              _shouldTryNextBaseUrl(e) && index < baseUrls.length - 1;
+          _debugLogRequest(
+            method: method,
+            path: path,
+            baseUrl: baseUrl,
+            success: false,
+            attempts: attempts,
+            attemptMs: attemptWatch.elapsedMilliseconds,
+            totalMs: totalWatch.elapsedMilliseconds,
+            statusCode: e.response?.statusCode,
+            error: e.type.name,
+            willFallback: canRetrySameHost || shouldFallback,
+          );
+          if (canRetrySameHost) {
+            if (_retryDelay > Duration.zero) {
+              await Future<void>.delayed(_retryDelay);
+            }
+            continue;
+          }
+          if (!shouldFallback) {
+            throw _mapDioError(e, attemptedBaseUrls: baseUrls);
+          }
+          lastNetworkError = e;
+          break;
         }
-        lastNetworkError = e;
       }
     }
 

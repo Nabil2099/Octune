@@ -29,6 +29,10 @@ class SmartDownloadsBloc
             await _cache.queueDownloads(songs, sourceName: sourceName);
           case CachedSongRemovalRequested(:final song):
             await _cache.removeCachedSong(song);
+          case CachedSongsRemovalRequested(:final songs):
+            for (final song in songs) {
+              await _cache.removeCachedSong(song);
+            }
           case SongRedownloadRequested(:final song):
             await _cache.removeCachedSong(song);
             await _cache.queueDownload(song);
